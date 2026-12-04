@@ -67,6 +67,7 @@ See [`crates/waystoned/README.md`](crates/waystoned/README.md) for full CLI mana
 ## Architecture
 
 ```text
+client-desktop        Tauri desktop controller for macOS (pnpm / src-tauri 2) and Windows
 crates/waystone-proto   Wire protocol shared by every component
 crates/waystone-rtc     str0m engine, STUN/TURN, port mapping, NAT3-NAT4 punch, C ABI
 crates/waystoned        Multi-tenant daemon: WSS signaling (/ws), CLI admin, embedded TURN
@@ -79,6 +80,16 @@ client-android          Native Android controller (Jetpack Compose + MediaCodec 
 Product specification: [`docs/design.md`](docs/design.md) (Chinese). Project status: [`docs/STATUS.md`](docs/STATUS.md).
 
 ---
+
+## Desktop controller on macOS
+
+`brew install --cask abcdlsj/tap/waystone` ships the dmg from each release. To build
+locally and install into `/Applications` (signed with your own identity when one is
+configured, so Screen Recording/Accessibility permissions survive rebuilds):
+
+```sh
+client-desktop/scripts/install-macos.sh
+```
 
 ## Development
 
