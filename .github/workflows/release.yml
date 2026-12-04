@@ -51,7 +51,9 @@ jobs:
           pkg=$(node -p "require('./client-desktop/package.json').version")
           conf=$(node -p "require('./client-desktop/src-tauri/tauri.conf.json').version")
           echo "tag=$tag base=$base workspace=$roots desktop=$desktop package.json=$pkg tauri.conf.json=$conf"
-          for pair in "workspace Cargo.toml:$roots" "client-desktop $desktop" "package.json $pkg" "tauri.conf.json $conf"; do
+          # Every entry is "<label>:<value>"; a missing colon makes the label and
+          # value identical and the check compares the base against itself.
+          for pair in "workspace Cargo.toml:$roots" "client-desktop Cargo.toml:$desktop" "package.json:$pkg" "tauri.conf.json:$conf"; do
             name="${pair%%:*}"
             value="${pair#*:}"
             if [ "$base" != "$value" ]; then
