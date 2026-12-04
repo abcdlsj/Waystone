@@ -221,8 +221,19 @@ jobs:
           set -euo pipefail
           version="${TAG#v}"
           mkdir -p dist
-          dmg="$(ls client-desktop/src-tauri/target/release/bundle/dmg/Waystone_"*.dmg | head -1)"
-          [ -f "$dmg" ] || { echo "::error::dmg not produced"; ls -R client-desktop/src-tauri/target/release/bundle; exit 1; }
+          # Glob is expanded by the shell into the for-list, never inside a
+          # command substitution: `$(ls .../Waystone_"*.dmg" | head -1)` closes
+          # the substitution early and is a hard syntax error. An `ls` pipeline
+          # would also abort under pipefail before the diagnostic below runs.
+          dmg=""
+          for f in client-desktop/src-tauri/target/release/bundle/dmg/*.dmg; do
+            if [ -f "$f" ]; then dmg="$f"; break; fi
+          done
+          if [ -z "$dmg" ]; then
+            echo "::error::dmg not produced"
+            ls -R client-desktop/src-tauri/target/release/bundle
+            exit 1
+          fi
           cp "$dmg" "dist/Waystone-${version}-aarch64.dmg"
           /usr/bin/codesign --verify --deep --strict client-desktop/src-tauri/target/release/bundle/macos/Waystone.app
           ls -l dist
