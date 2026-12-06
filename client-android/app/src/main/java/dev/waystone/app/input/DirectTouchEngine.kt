@@ -34,8 +34,16 @@ class DirectTouchEngine(
         active[touch] = at
         return when (val current = state) {
             State.Idle -> {
-                state = State.Pending(touch, at, time)
-                emptyList()
+                if (immediateDrag) {
+                    state = State.Dragging(touch, at)
+                    listOf(
+                        PointerOutput.Move(at),
+                        PointerOutput.Press(InputEvent.MouseButton.LEFT, PointerOutput.Target.Point(at)),
+                    )
+                } else {
+                    state = State.Pending(touch, at, time)
+                    listOf(PointerOutput.Move(at))
+                }
             }
             is State.Pending -> {
                 val firstPoint = active[current.touch] ?: return emptyList()
@@ -47,7 +55,21 @@ class DirectTouchEngine(
                 state = State.TwoFingers(TwoFingerGesture(current.touch to firstPoint, touch to at, time))
                 emptyList()
             }
-            is State.Dragging, is State.TwoFingers, State.Draining -> emptyList()
+            is State.Dragging -> {
+                if (immediateDrag) {
+                    val firstPoint = active[current.touch] ?: current.last
+                    state = State.TwoFingers(TwoFingerGesture(current.touch to firstPoint, touch to at, time))
+                    listOf(
+                        PointerOutput.Release(
+                            InputEvent.MouseButton.LEFT,
+                            PointerOutput.Target.Point(current.last),
+                        )
+                    )
+                } else {
+                    emptyList()
+                }
+            }
+            is State.TwoFingers, State.Draining -> emptyList()
         }
     }
 

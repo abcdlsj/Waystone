@@ -30,8 +30,13 @@ final class MediaPipeline: MediaSink {
         decoder.onFrame = { [weak self] buffer in self?.decoded(buffer) }
     }
 
-    func attach(_ view: VideoView) {
+    func attach(_ view: VideoView, targetFrameRate: UInt32) {
         self.view = view
+        view.setTargetFrameRate(targetFrameRate)
+    }
+
+    func setTargetFrameRate(_ fps: UInt32) {
+        view?.setTargetFrameRate(fps)
     }
 
     /// Time since the last media packet arrived, in seconds.

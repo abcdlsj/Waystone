@@ -8,6 +8,8 @@ final class StreamPreferences: ObservableObject {
         case fps30 = 30
         case fps45 = 45
         case fps60 = 60
+        case fps90 = 90
+        case fps120 = 120
 
         static let smooth = FrameRate.fps60
         static let cool = FrameRate.fps45

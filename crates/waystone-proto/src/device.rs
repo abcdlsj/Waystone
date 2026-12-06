@@ -220,12 +220,13 @@ impl Viewport {
         }
     }
 
-    /// Clamps the requested frame rate into the supported tiers (`30`, `45`, `60`).
-    ///
-    /// Anything at or above 50 is treated as 60 fps so that a device reporting
-    /// a 120 Hz display still gets a predictable 60 fps stream.
+    /// Clamps the requested frame rate into the supported tiers (`30`, `45`, `60`, `90`, `120`).
     pub fn frame_rate_tier(&self) -> u32 {
-        if self.fps >= 50 {
+        if self.fps >= 105 {
+            120
+        } else if self.fps >= 75 {
+            90
+        } else if self.fps >= 50 {
             60
         } else if self.fps >= 38 {
             45

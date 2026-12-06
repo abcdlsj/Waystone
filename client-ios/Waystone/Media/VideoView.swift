@@ -23,6 +23,9 @@ final class VideoView: UIView {
     private var drawScheduled = false
     private let drawLock = NSLock()
     private let renderQueue = DispatchQueue(label: "dev.waystone.render", qos: .userInteractive)
+    /// Keeps ProMotion displays locked at 90/120 Hz while streaming high frame rates.
+    private var refreshLink: CADisplayLink?
+    private var targetFrameRate: UInt32 = 60
 
     override init(frame: CGRect) {
         guard let device = MTLCreateSystemDefaultDevice(),
@@ -51,7 +54,7 @@ final class VideoView: UIView {
         metalLayer.pixelFormat = .bgra8Unorm
         // Presentation without vsync keeps the glass-to-glass latency minimal.
         metalLayer.framebufferOnly = true
-        metalLayer.maximumDrawableCount = 2
+        metalLayer.maximumDrawableCount = 3
         metalLayer.isOpaque = true
         metalLayer.backgroundColor = UIColor.black.cgColor
         textureCache = CVMTextureCache(device: device)
@@ -103,6 +106,49 @@ final class VideoView: UIView {
         let attachment = descriptor.colorAttachments[0]!
         attachment.pixelFormat = metalLayer.pixelFormat
         pipeline = try? device.makeRenderPipelineState(descriptor: descriptor)
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        updateRefreshLink()
+    }
+
+    deinit {
+        refreshLink?.invalidate()
+    }
+
+    /// Hints ProMotion (90/120 Hz) to match the stream cadence so scanout
+    /// latency drops from 16.67 ms to 8.33 ms on supported displays.
+    func setTargetFrameRate(_ fps: UInt32) {
+        let clamped = max(30, min(fps, 120))
+        if Thread.isMainThread {
+            targetFrameRate = clamped
+            updateRefreshLink()
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                self?.targetFrameRate = clamped
+                self?.updateRefreshLink()
+            }
+        }
+    }
+
+    private func updateRefreshLink() {
+        refreshLink?.invalidate()
+        refreshLink = nil
+        guard window != nil, targetFrameRate > 60 else { return }
+        let link = CADisplayLink(target: DisplayLinkTarget(), selector: #selector(DisplayLinkTarget.tick))
+        let preferred = Float(targetFrameRate)
+        let minimum = max(60, preferred - 30)
+        link.preferredFrameRateRange = CAFrameRateRange(
+            minimum: minimum, maximum: preferred, preferred: preferred)
+        link.add(to: .main, forMode: .common)
+        refreshLink = link
+    }
+
+    /// Lightweight non-retaining CADisplayLink target: keeps ProMotion at
+    /// 90/120 Hz while frames still commit immediately from `renderQueue`.
+    private final class DisplayLinkTarget: NSObject {
+        @objc func tick() {}
     }
 
     override func layoutSubviews() {

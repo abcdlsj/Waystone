@@ -156,7 +156,7 @@ export const StreamStage: React.FC<Props> = ({
   function handleMouseMove(e: React.MouseEvent<HTMLCanvasElement>) {
     if (e.clientY < 54) revealHud();
     const now = performance.now();
-    if (now - lastMoveAt.current < 8) return;
+    if (now - lastMoveAt.current < 4) return;
     lastMoveAt.current = now;
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -199,7 +199,9 @@ export const StreamStage: React.FC<Props> = ({
   }
 
   function cycleFps() {
-    const next = fpsCap === 60 ? 45 : fpsCap === 45 ? 30 : 60;
+    const tiers = [120, 90, 60, 45, 30];
+    const idx = tiers.indexOf(fpsCap);
+    const next = tiers[(idx + 1) % tiers.length];
     setFpsCap(next);
     invoke("set_frame_rate", { fps: next }).catch(() => {});
   }

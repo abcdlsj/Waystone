@@ -70,8 +70,9 @@ final class TouchSurfaceView: UIView {
             var points: [Int: CGPoint] = [:]
             var time: TimeInterval = 0
             for touch in event?.allTouches ?? touches where touch.view === self {
-                points[Self.id(touch)] = touch.location(in: self)
-                time = max(time, touch.timestamp)
+                let sample = event?.coalescedTouches(for: touch)?.last ?? touch
+                points[Self.id(touch)] = sample.location(in: self)
+                time = max(time, sample.timestamp)
             }
             input.touchesMoved(points, time: time)
             scheduleTick()

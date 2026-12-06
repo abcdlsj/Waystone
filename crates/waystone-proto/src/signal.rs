@@ -313,7 +313,9 @@ mod tests {
         assert_eq!(Viewport { fps: 30, ..base }.frame_rate_tier(), 30);
         assert_eq!(Viewport { fps: 45, ..base }.frame_rate_tier(), 45);
         assert_eq!(Viewport { fps: 60, ..base }.frame_rate_tier(), 60);
-        assert_eq!(Viewport { fps: 120, ..base }.frame_rate_tier(), 60);
+        assert_eq!(Viewport { fps: 90, ..base }.frame_rate_tier(), 90);
+        assert_eq!(Viewport { fps: 120, ..base }.frame_rate_tier(), 120);
+        assert_eq!(Viewport { fps: 144, ..base }.frame_rate_tier(), 120);
     }
 
     #[test]

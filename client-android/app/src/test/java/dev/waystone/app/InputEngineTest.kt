@@ -42,8 +42,8 @@ class InputEngineTest {
     @Test
     fun directTouchDistinguishesClickHoverAndGrab() {
         val engine = DirectTouchEngine()
-        // Quick tap -> click
-        assertTrue(engine.began(1, Point2D(100f, 100f), 1.0).isEmpty())
+        // Quick tap -> moves on down, clicks on up
+        assertEquals(listOf(PointerOutput.Move(Point2D(100f, 100f))), engine.began(1, Point2D(100f, 100f), 1.0))
         val tapOut = engine.ended(1, Point2D(101f, 100f), 1.05)
         assertTrue(tapOut.any { it is PointerOutput.Click && it.button == InputEvent.MouseButton.LEFT })
 
@@ -62,19 +62,21 @@ class InputEngineTest {
     }
 
     @Test
-    fun directDragStartsImmediatelyOnMoveAndStillClicksOnTap() {
+    fun directDragStartsImmediatelyOnContactAndSupportsTwoFingerHandoff() {
         val engine = DirectTouchEngine(immediateDrag = true)
-        assertTrue(engine.began(1, Point2D(100f, 100f), 1.0).isEmpty())
-        val dragStart = engine.moved(mapOf(1 to Point2D(110f, 100f)), 1.01)
-        assertTrue(dragStart.any { it is PointerOutput.Press && it.button == InputEvent.MouseButton.LEFT })
-        assertEquals(PointerOutput.Move(Point2D(110f, 100f)), dragStart.last())
+        val down = engine.began(1, Point2D(100f, 100f), 1.0)
+        assertTrue(down.any { it is PointerOutput.Press && it.button == InputEvent.MouseButton.LEFT })
+        val move = engine.moved(mapOf(1 to Point2D(110f, 100f)), 1.01)
+        assertEquals(listOf(PointerOutput.Move(Point2D(110f, 100f))), move)
         val drop = engine.ended(1, Point2D(180f, 120f), 1.1)
         assertTrue(drop.any { it is PointerOutput.Release && it.button == InputEvent.MouseButton.LEFT })
 
-        // Quick tap still clicks
-        assertTrue(engine.began(2, Point2D(50f, 50f), 2.0).isEmpty())
-        val tap = engine.ended(2, Point2D(50f, 50f), 2.04)
-        assertTrue(tap.any { it is PointerOutput.Click && it.button == InputEvent.MouseButton.LEFT })
+        // Second finger releases held left button and switches to two-finger gesture
+        engine.began(2, Point2D(50f, 50f), 2.0)
+        val handoff = engine.began(3, Point2D(150f, 50f), 2.02)
+        assertTrue(handoff.any { it is PointerOutput.Release && it.button == InputEvent.MouseButton.LEFT })
+        val rightClick = engine.ended(2, Point2D(50f, 50f), 2.08)
+        assertTrue(rightClick.any { it is PointerOutput.Click && it.button == InputEvent.MouseButton.RIGHT })
     }
 
     @Test

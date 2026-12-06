@@ -101,6 +101,10 @@ pub struct Pipeline {
     has_picture: bool,
     /// The canvas changed since it was last encoded.
     dirty: bool,
+    /// Desktop texture or cursor changed since `composite_canvas()` last ran.
+    /// Deferred until right before `encode()` so 144/240 Hz desktops do not
+    /// trigger redundant D3D11<->GDI flushes for frames that will not be encoded.
+    needs_composite: bool,
     /// Latest pointer state reported by DXGI (`(x, y, visible)` in output pixels).
     dxgi_pointer: Option<(i32, i32, bool)>,
     /// Last cursor `(x, y, handle)` composited onto the canvas.
@@ -157,6 +161,7 @@ impl Pipeline {
             _timer: TimerPeriod::new(1),
             has_picture: false,
             dirty: false,
+            needs_composite: false,
             dxgi_pointer: None,
             last_cursor: None,
             last_change: Instant::now(),
@@ -184,8 +189,29 @@ impl Pipeline {
 
     pub fn set_frame_rate(&mut self, fps: u32) {
         if fps != self.settings.fps && fps > 0 {
-            self.settings.fps = fps;
-            self.encoder.set_frame_rate(fps);
+            let next = Settings {
+                fps,
+                ..self.settings
+            };
+            // Rebuilding the hardware MFT ensures MF_MT_FRAME_RATE matches the
+            // new cadence so internal CBR/VBV rate control stays accurate when
+            // switching between 30/60 and 90/120 Hz mid-session.
+            match Encoder::new(&self.device, self.luid, &next) {
+                Ok(encoder) => {
+                    self.encoder = encoder;
+                    self.settings = next;
+                    self.keyframe_wanted = true;
+                    self.dirty |= self.has_picture;
+                    self.last_encode = None;
+                }
+                Err(error) => {
+                    warn!(
+                        "encoder rebuild for {fps} fps failed, updating duration only: {error:#}"
+                    );
+                    self.settings.fps = fps;
+                    self.encoder.set_frame_rate(fps);
+                }
+            }
         }
     }
 
@@ -306,17 +332,22 @@ impl Pipeline {
             // Hardware encoders typically finish in 1-2 ms; poll promptly.
             return 1;
         }
+        let max_wait = if self.settings.fps >= 90 { 1 } else { 4 };
         if self.dirty {
             let remaining = elapsed
                 .and_then(|e| interval.checked_sub(e + interval / 8))
                 .map(|d| d.as_millis() as u32)
                 .unwrap_or(1);
-            return remaining.clamp(1, 4);
+            return remaining.clamp(1, max_wait);
         }
-        4
+        max_wait
     }
 
     fn encode(&mut self, now: Instant) -> Result<()> {
+        if self.needs_composite {
+            self.composite_canvas();
+            self.needs_composite = false;
+        }
         let converter = self
             .converter
             .as_mut()
@@ -400,7 +431,7 @@ impl Pipeline {
             }
             self.has_picture = true;
         }
-        self.composite_canvas();
+        self.mark_dirty();
         Ok(())
     }
 
@@ -414,7 +445,7 @@ impl Pipeline {
         if canvas.capture_gdi_snapshot(&self.context, origin) {
             info!("seeded initial static desktop frame via GDI");
             self.has_picture = true;
-            self.composite_canvas();
+            self.mark_dirty();
         } else {
             // Back off so we do not spam GDI calls on desktops that disallow it.
             self.last_change = Instant::now();
@@ -427,8 +458,14 @@ impl Pipeline {
         }
         let current = current_cursor_key();
         if current != self.last_cursor {
-            self.composite_canvas();
+            self.mark_dirty();
         }
+    }
+
+    fn mark_dirty(&mut self) {
+        self.dirty = true;
+        self.needs_composite = true;
+        self.last_change = Instant::now();
     }
 
     /// Copies the clean desktop onto the GDI surface, draws the cursor, and
@@ -439,8 +476,6 @@ impl Pipeline {
         unsafe { self.context.CopyResource(&canvas.gdi, &canvas.desktop) };
         self.last_cursor = canvas.draw_cursor(origin, self.dxgi_pointer);
         unsafe { self.context.CopyResource(&canvas.vp_input, &canvas.gdi) };
-        self.dirty = true;
-        self.last_change = Instant::now();
     }
 
     /// (Re)creates the duplication, and the canvas and converter when the

@@ -42,14 +42,31 @@ struct DirectTouchEngine: TouchEngine {
         active[touch] = point
         switch state {
         case .idle:
+            if immediateDrag {
+                // Moonlight-style instant direct touch: move + press on contact
+                // with zero pending delay or slop.
+                state = .dragging(touch: touch, last: point)
+                return [.move(to: point), .press(.left, at: .point(point))]
+            }
+            // Hover immediately on contact so remote UI highlights track the
+            // finger without waiting for lift or drag slop.
             state = .pending(touch: touch, start: point, at: time)
-            return []
+            return [.move(to: point)]
         case .pending(let first, _, _), .hovering(let first):
             guard let firstPoint = active[first] else { return [] }
             state = .twoFingers(TwoFingerGesture((first, firstPoint), (touch, point), time: time))
             return []
-        case .dragging, .twoFingers, .draining:
-            // An extra finger never drops a held card.
+        case .dragging(let first, let last):
+            if immediateDrag {
+                // Second finger lands in instant-drag mode: cancel the held left
+                // button cleanly and enter two-finger scroll/zoom/right-click.
+                let firstPoint = active[first] ?? last
+                state = .twoFingers(TwoFingerGesture((first, firstPoint), (touch, point), time: time))
+                return [.release(.left, at: .point(last))]
+            }
+            // In hold-to-drag mode, an extra finger never drops a held card.
+            return []
+        case .twoFingers, .draining:
             return []
         }
     }

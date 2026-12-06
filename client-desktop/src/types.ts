@@ -65,6 +65,6 @@ export interface StreamPreset {
   codec: "h264" | "h265";
   width: number;
   height: number;
-  fps: 30 | 45 | 60;
+  fps: 30 | 45 | 60 | 90 | 120;
   audio: boolean;
 }

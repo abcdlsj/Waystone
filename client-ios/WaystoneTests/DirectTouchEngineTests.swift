@@ -7,7 +7,7 @@ final class DirectTouchEngineTests: XCTestCase {
 
     func testQuickStillPressClicks() {
         var engine = DirectTouchEngine()
-        XCTAssertEqual(engine.began(1, at: a, time: 0), [])
+        XCTAssertEqual(engine.began(1, at: a, time: 0), [.move(to: a)])
         XCTAssertEqual(engine.ended(1, at: a, time: 0.05), [.move(to: a), .click(.left, at: .point(a))])
     }
 
@@ -43,23 +43,33 @@ final class DirectTouchEngineTests: XCTestCase {
         XCTAssertEqual(engine.moved([1: near], time: 0.1), [.move(to: near), .press(.left, at: .point(near)), .haptic(.grab)])
     }
 
-    func testImmediateDragGrabsOnFirstMoveWithoutHoldPause() {
+    func testImmediateDragGrabsImmediatelyOnContact() {
         var engine = DirectTouchEngine(immediateDrag: true)
-        XCTAssertEqual(engine.began(1, at: a, time: 0), [])
+        XCTAssertEqual(engine.began(1, at: a, time: 0), [.move(to: a), .press(.left, at: .point(a))])
         let b = CGPoint(x: 112, y: 100)
-        XCTAssertEqual(
-            engine.moved([1: b], time: 0.01),
-            [.move(to: a), .press(.left, at: .point(a)), .haptic(.grab), .move(to: b)])
+        XCTAssertEqual(engine.moved([1: b], time: 0.01), [.move(to: b)])
         let c = CGPoint(x: 240, y: 150)
         XCTAssertEqual(engine.moved([1: c], time: 0.05), [.move(to: c)])
         XCTAssertEqual(engine.ended(1, at: c, time: 0.1), [.release(.left, at: .point(c))])
         XCTAssertEqual(engine.state, .idle)
     }
 
-    func testImmediateDragQuickTapStillClicks() {
+    func testImmediateDragQuickTapPressesOnDownAndReleasesOnUp() {
         var engine = DirectTouchEngine(immediateDrag: true)
-        XCTAssertEqual(engine.began(1, at: a, time: 0), [])
-        XCTAssertEqual(engine.ended(1, at: a, time: 0.05), [.move(to: a), .click(.left, at: .point(a))])
+        XCTAssertEqual(engine.began(1, at: a, time: 0), [.move(to: a), .press(.left, at: .point(a))])
+        XCTAssertEqual(engine.ended(1, at: a, time: 0.05), [.release(.left, at: .point(a))])
+    }
+
+    func testImmediateDragSecondFingerReleasesAndEntersTwoFingerGesture() {
+        var engine = DirectTouchEngine(immediateDrag: true)
+        _ = engine.began(1, at: CGPoint(x: 100, y: 100), time: 0)
+        XCTAssertEqual(
+            engine.began(2, at: CGPoint(x: 200, y: 100), time: 0.02),
+            [.release(.left, at: .point(CGPoint(x: 100, y: 100)))])
+        let mid = CGPoint(x: 150, y: 100)
+        XCTAssertEqual(
+            engine.ended(1, at: CGPoint(x: 100, y: 100), time: 0.1),
+            [.move(to: mid), .click(.right, at: .point(mid)), .haptic(.secondary)])
     }
 
     func testTwoFingerTapRightClicksAtTheMidpoint() {

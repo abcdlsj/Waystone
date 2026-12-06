@@ -87,7 +87,7 @@ final class StreamSession: ObservableObject, Identifiable, SessionMessageHandler
     }
 
     func attach(_ view: VideoView) {
-        pipeline.attach(view)
+        pipeline.attach(view, targetFrameRate: preferences.frameRate.rawValue)
     }
 
     // MARK: - Lifecycle
@@ -134,6 +134,7 @@ final class StreamSession: ObservableObject, Identifiable, SessionMessageHandler
 
     func setFrameRate(_ rate: StreamPreferences.FrameRate) {
         preferences.frameRate = rate
+        pipeline.setTargetFrameRate(rate.rawValue)
         sendControl(.setFrameRate(fps: rate.rawValue))
     }
 

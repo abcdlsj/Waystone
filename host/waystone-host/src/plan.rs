@@ -50,7 +50,7 @@ pub fn plan(display: &Display, viewport: Option<&Viewport>, budget: u32) -> Stre
 
     let pixels = u64::from(width) * u64::from(height);
     let scaled = u64::from(budget) * pixels * u64::from(fps) / (REFERENCE_PIXELS * 60);
-    let bitrate = (scaled as u32).clamp(MIN_BITRATE.min(budget), budget.saturating_mul(2));
+    let bitrate = (scaled as u32).clamp(MIN_BITRATE.min(budget), budget.saturating_mul(4));
 
     StreamPlan {
         width,
@@ -129,5 +129,13 @@ mod tests {
         let tiny = plan(&display, Some(&viewport(320, 180, 60)), 8_000_000);
         assert_eq!(tiny.bitrate, MIN_BITRATE);
         assert_eq!(tiny.width % 2, 0);
+
+        let fast90 = plan(&display, Some(&viewport(1920, 1080, 90)), 8_000_000);
+        assert_eq!(fast90.fps, 90);
+        assert_eq!(fast90.bitrate, 12_000_000);
+
+        let fast120 = plan(&display, Some(&viewport(1920, 1080, 120)), 8_000_000);
+        assert_eq!(fast120.fps, 120);
+        assert_eq!(fast120.bitrate, 16_000_000);
     }
 }

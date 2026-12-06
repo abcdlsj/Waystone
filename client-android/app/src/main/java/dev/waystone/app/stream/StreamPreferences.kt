@@ -15,7 +15,9 @@ class StreamPreferences(context: Context) {
     enum class FrameRate(val fps: Int) {
         FPS_30(30),
         FPS_45(45),
-        FPS_60(60);
+        FPS_60(60),
+        FPS_90(90),
+        FPS_120(120);
 
         val title: String get() = "$fps Hz"
 

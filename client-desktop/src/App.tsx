@@ -731,7 +731,7 @@ export default function App() {
                 <div className="spec-cell">
                   <span className="spec-kicker mono">FRAME RATE</span>
                   <div className="segmented mono">
-                    {([30, 45, 60] as const).map((f) => (
+                    {([30, 45, 60, 90, 120] as const).map((f) => (
                       <button
                         key={f}
                         type="button"
