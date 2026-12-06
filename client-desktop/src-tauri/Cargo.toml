@@ -2,7 +2,7 @@
 
 [package]
 name = "waystone-desktop"
-version = "0.1.3"
+version = "0.1.4"
 description = "Waystone cross-platform desktop controller and port-forwarding client"
 edition = "2021"
 rust-version = "1.82"

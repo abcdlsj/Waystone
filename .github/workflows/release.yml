@@ -1,7 +1,7 @@
 name: Release
 
-# Builds the Windows installer and the macOS app for a tag and attaches them to
-# that tag's GitHub Release. Runs on `push: tags: v*` and on demand, so existing
+# Builds the Windows host installer, the Windows desktop controller and the
+# macOS desktop app for a tag and attaches them to that tag's GitHub Release. Runs on `push: tags: v*` and on demand, so existing
 # tags can be backfilled with assets without re-tagging.
 on:
   push:
@@ -50,10 +50,15 @@ jobs:
           desktop=$(sed -n 's/^version = "\(.*\)"/\1/p' client-desktop/src-tauri/Cargo.toml | head -1)
           pkg=$(node -p "require('./client-desktop/package.json').version")
           conf=$(node -p "require('./client-desktop/src-tauri/tauri.conf.json').version")
-          echo "tag=$tag base=$base workspace=$roots desktop=$desktop package.json=$pkg tauri.conf.json=$conf"
+          # The mobile clients stay out of the release artifacts (they install via
+          # Xcode/Android Studio), but they still ship this release's hand-feel
+          # fixes, so their version must not drift from the tag either.
+          ios=$(python3 -c "import plistlib; print(plistlib.load(open('client-ios/Waystone/Info.plist','rb'))['CFBundleShortVersionString'])")
+          android=$(sed -n 's/.*versionName = "\(.*\)"/\1/p' client-android/app/build.gradle.kts | head -1)
+          echo "tag=$tag base=$base workspace=$roots desktop=$desktop package.json=$pkg tauri.conf.json=$conf ios=$ios android=$android"
           # Every entry is "<label>:<value>"; a missing colon makes the label and
           # value identical and the check compares the base against itself.
-          for pair in "workspace Cargo.toml:$roots" "client-desktop Cargo.toml:$desktop" "package.json:$pkg" "tauri.conf.json:$conf"; do
+          for pair in "workspace Cargo.toml:$roots" "client-desktop Cargo.toml:$desktop" "package.json:$pkg" "tauri.conf.json:$conf" "client-ios Info.plist:$ios" "client-android build.gradle.kts:$android"; do
             name="${pair%%:*}"
             value="${pair#*:}"
             if [ "$base" != "$value" ]; then
@@ -176,10 +181,15 @@ jobs:
           path: dist/*.exe
           if-no-files-found: warn
 
-  # The desktop controller is the macOS product: the host still only runs on
-  # Windows (Win32 desktop duplication), so a Mac installs Waystone to drive a
-  # Windows machine. Built on Apple silicon and shipped arm64-only, matching the
-  # rest of the tap; Tauri signs ad-hoc in CI.
+  # The desktop controller ships for both platforms: a Mac drives a Windows
+  # machine through the dmg below, and a Windows machine drives a Mac through
+  # the NSIS setup built in `windows-desktop`. The macOS build is Apple silicon
+  # only, matching the rest of the tap; Tauri signs ad-hoc in CI.
+  #
+  # The host itself still only runs on Windows (Win32 desktop duplication), which
+  # is why the Windows installer job above stays separate.
+  #
+  # The macOS desktop bundle is built by `macos-app` below.
   macos-app:
     needs: [version, gates]
     if: always() && needs.version.result == 'success' && (needs.gates.result == 'success' || needs.gates.result == 'skipped')
@@ -246,9 +256,71 @@ jobs:
           path: dist/*.dmg
           if-no-files-found: error
 
+  windows-desktop:
+    needs: [version, gates]
+    if: always() && needs.version.result == 'success' && (needs.gates.result == 'success' || needs.gates.result == 'skipped')
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: client-desktop/pnpm-lock.yaml
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # `client-desktop/src-tauri` is its own cargo workspace, so the root cache
+      # settings do not apply to it.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: client-desktop/src-tauri
+
+      - name: Install frontend dependencies
+        working-directory: client-desktop
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Waystone Desktop and NSIS installer
+        working-directory: client-desktop
+        run: pnpm exec tauri build --bundles nsis
+
+      # `fail_on_unmatched_files` only guards the publish step, so a silent
+      # bundling skip would otherwise produce a release with no Windows desktop
+      # artifact at all.
+      - name: Stage release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          mkdir -p dist
+          nsis=""
+          for f in client-desktop/src-tauri/target/release/bundle/nsis/*-setup.exe; do
+            if [ -f "$f" ]; then nsis="$f"; break; fi
+          done
+          if [ -z "$nsis" ]; then
+            echo "::error::desktop NSIS installer not produced"
+            ls -R client-desktop/src-tauri/target/release/bundle
+            exit 1
+          fi
+          cp "$nsis" "dist/Waystone-Desktop-${version}-setup.exe"
+          ls -l dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: waystone-desktop-windows-${{ env.TAG }}
+          path: dist/*.exe
+          if-no-files-found: error
+
   publish:
-    needs: [version, gates, windows-installer, macos-app]
-    if: always() && needs.windows-installer.result == 'success' && needs.macos-app.result == 'success'
+    needs: [version, gates, windows-installer, windows-desktop, macos-app]
+    if: always() && needs.windows-installer.result == 'success' && needs.windows-desktop.result == 'success' && needs.macos-app.result == 'success'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4
@@ -273,6 +345,7 @@ jobs:
           tag_name: ${{ env.TAG }}
           files: |
             dist/Waystone-Setup-*.exe
+            dist/Waystone-Desktop-*-setup.exe
             dist/waystone-host-*.exe
             dist/Waystone-*-aarch64.dmg
           fail_on_unmatched_files: true
