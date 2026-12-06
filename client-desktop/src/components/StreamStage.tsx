@@ -251,7 +251,7 @@ export const StreamStage: React.FC<Props> = ({
           <span className="hud-peer">{session.peer_name}</span>
           <span className={`hud-pill ${session.relayed ? "is-relay" : "is-direct"}`}>
             <Wifi size={11} />
-            {session.relayed ? "Relay" : "P2P"}
+            {session.relayed ? "Relay" : session.lan ? "LAN" : "P2P"}
             {session.rtt_ms !== null ? ` · ${session.rtt_ms}ms` : ""}
           </span>
           {metrics.fps > 0 && (

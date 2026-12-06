@@ -59,6 +59,7 @@ pub struct MediaPacer {
     queued_bytes: usize,
     rate_bps: f64,
     max_direct_bps: f64,
+    bypass: bool,
     tokens: f64,
     last_refill: Instant,
 }
@@ -75,15 +76,21 @@ impl MediaPacer {
             queued_bytes: 0,
             rate_bps: DEFAULT_DIRECT_MAX_BPS,
             max_direct_bps,
+            bypass: false,
             tokens: MAX_BURST_BYTES,
             last_refill: now,
         };
-        pacer.configure(initial_bitrate, false, 0);
+        pacer.configure(initial_bitrate, false, false, 0);
         pacer
     }
 
     /// Updates the pacing rate from the current video target and path type.
-    pub fn configure(&mut self, video_bitrate: u32, relayed: bool, relay_ceiling: u32) {
+    ///
+    /// On a direct LAN path (`lan && !relayed`), pacing is bypassed so IDR
+    /// keyframes are not artificially stretched by 45-65 ms against a shallow
+    /// residential-uplink ceiling that does not exist on the local network.
+    pub fn configure(&mut self, video_bitrate: u32, relayed: bool, lan: bool, relay_ceiling: u32) {
+        self.bypass = lan && !relayed;
         self.rate_bps = if relayed && relay_ceiling > 0 {
             let effective = f64::from(video_bitrate.min(relay_ceiling));
             let upper = (f64::from(relay_ceiling) * 1.35).max(RELAY_MIN_BPS);
@@ -92,6 +99,12 @@ impl MediaPacer {
             let scaled = f64::from(video_bitrate) * 1.8;
             scaled.clamp(DIRECT_MIN_BPS, self.max_direct_bps)
         };
+    }
+
+    /// True when pacing is bypassed (direct LAN path).
+    #[cfg(test)]
+    pub fn is_bypassed(&self) -> bool {
+        self.bypass
     }
 
     /// Current pacing rate in bits per second.
@@ -105,6 +118,10 @@ impl MediaPacer {
     /// Returns true if the caller may send the packet immediately without
     /// queueing or allocating a copy.
     pub fn try_consume_immediate(&mut self, payload_len: usize, now: Instant) -> bool {
+        if self.bypass && self.queue.is_empty() {
+            self.last_refill = now;
+            return true;
+        }
         self.refill(now);
         let cost = payload_len as f64;
         if self.queue.is_empty() && self.tokens + TOKEN_EPSILON >= cost {
@@ -135,6 +152,12 @@ impl MediaPacer {
 
     /// Pops the next datagram whose token budget is available.
     pub fn poll_ready(&mut self, now: Instant) -> Option<PacedDatagram> {
+        if self.bypass {
+            let datagram = self.queue.pop_front()?;
+            self.queued_bytes = self.queued_bytes.saturating_sub(datagram.payload.len());
+            self.last_refill = now;
+            return Some(datagram);
+        }
         self.refill(now);
         let front_len = self.queue.front()?.payload.len() as f64;
         let required = front_len.min(MAX_BURST_BYTES);
@@ -150,6 +173,9 @@ impl MediaPacer {
     /// Next instant at which a queued datagram will be eligible to send.
     pub fn next_deadline(&self) -> Option<Instant> {
         let front = self.queue.front()?;
+        if self.bypass {
+            return Some(self.last_refill);
+        }
         let required = (front.payload.len() as f64).min(MAX_BURST_BYTES);
         let deficit = (required - self.tokens).max(0.0);
         if deficit <= TOKEN_EPSILON {
@@ -251,17 +277,37 @@ mod tests {
     fn clamps_rate_when_relayed() {
         let now = Instant::now();
         let mut pacer = MediaPacer::new(now, 8_000_000);
-        pacer.configure(8_000_000, true, 2_200_000);
+        pacer.configure(8_000_000, true, false, 2_200_000);
+        assert!(!pacer.is_bypassed());
         assert!((pacer.rate_bps() - 2_750_000.0).abs() < 1.0);
-        pacer.configure(8_000_000, false, 2_200_000);
+        pacer.configure(8_000_000, false, false, 2_200_000);
+        assert!(!pacer.is_bypassed());
         assert!((pacer.rate_bps() - 14_400_000.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn bypasses_pacing_on_direct_lan_path() {
+        let start = Instant::now();
+        let mut pacer = MediaPacer::new(start, 8_000_000);
+        pacer.configure(8_000_000, false, true, 2_200_000);
+        assert!(pacer.is_bypassed());
+
+        // An entire 100 KB keyframe sends immediately with zero added delay.
+        for _ in 0..87 {
+            assert!(pacer.try_consume_immediate(1150, start));
+        }
+        assert!(pacer.next_deadline().is_none());
+
+        // Switching to relayed turns pacing back on even if lan was passed true.
+        pacer.configure(8_000_000, true, true, 2_200_000);
+        assert!(!pacer.is_bypassed());
     }
 
     #[test]
     fn bounds_queue_depth_under_overload() {
         let now = Instant::now();
         let mut pacer = MediaPacer::new(now, 2_000_000);
-        pacer.configure(2_000_000, true, 2_200_000);
+        pacer.configure(2_000_000, true, false, 2_200_000);
         for _ in 0..1000 {
             pacer.enqueue(dummy_addr(), dummy_addr(), vec![0x80; 1150]);
         }

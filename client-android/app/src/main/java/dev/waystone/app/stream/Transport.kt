@@ -23,7 +23,7 @@ class Transport(
         data class LocalCandidate(val candidate: String) : ControlEvent()
         data object Connected : ControlEvent()
         data object Disconnected : ControlEvent()
-        data class Path(val relayed: Boolean, val rttMs: Int?) : ControlEvent()
+        data class Path(val relayed: Boolean, val lan: Boolean, val rttMs: Int?) : ControlEvent()
         data class Closed(val reason: String) : ControlEvent()
     }
 
@@ -178,6 +178,7 @@ class Transport(
                     "disconnected" -> ControlEvent.Disconnected
                     "path_update" -> ControlEvent.Path(
                         relayed = json.optBoolean("relayed", false),
+                        lan = json.optBoolean("lan", false),
                         rttMs = if (json.has("rttMs") && !json.isNull("rttMs")) json.getInt("rttMs") else null,
                     )
                     "closed" -> ControlEvent.Closed(json.optString("reason", ""))

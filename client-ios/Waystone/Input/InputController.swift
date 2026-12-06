@@ -12,22 +12,42 @@ import Foundation
 final class InputController: ObservableObject {
     enum Mode: String, CaseIterable, Identifiable {
         case direct
+        case directDrag
         case trackpad
 
         var id: String { rawValue }
-        var title: String { self == .direct ? "直点" : "触控板" }
+        var title: String {
+            switch self {
+            case .direct: return "直点"
+            case .directDrag: return "直拖"
+            case .trackpad: return "触控板"
+            }
+        }
+
+        var isDirect: Bool { self == .direct || self == .directDrag }
+    }
+
+    /// High-frequency pointer visual state isolated from `InputController` so
+    /// 60/120 Hz drag updates only redraw the lightweight cursor overlay rather
+    /// than the entire stream view hierarchy.
+    @MainActor
+    final class PointerState: ObservableObject {
+        /// Remote cursor, `0...1`; drawn locally in trackpad mode.
+        @Published fileprivate(set) var cursor: (x: Double, y: Double) = (0.5, 0.5)
+        /// True while a finger is actively hovering or dragging in direct mode.
+        @Published fileprivate(set) var directPointerActive = false
     }
 
     @Published private(set) var geometry = PictureGeometry()
     @Published private(set) var mode: Mode
-    /// Remote cursor, `0...1`; drawn locally in trackpad mode.
-    @Published private(set) var cursor: (x: Double, y: Double) = (0.5, 0.5)
-    /// True while a finger is actively hovering or dragging in direct mode.
-    @Published private(set) var directPointerActive = false
+    let pointer = PointerState()
     /// Keys latched by toggle capsules, so they can be drawn as active.
     @Published private(set) var latchedKeys: Set<KeyCode> = []
     /// One-shot modifiers armed from the soft keyboard bar.
     @Published private(set) var armedModifiers: Modifiers = []
+
+    var cursor: (x: Double, y: Double) { pointer.cursor }
+    var directPointerActive: Bool { pointer.directPointerActive }
 
     private var engine: TouchEngine
     private var activeTouches: Set<Int> = []
@@ -80,13 +100,13 @@ final class InputController: ObservableObject {
         activeTouches.remove(id)
         apply(engine.ended(id, at: point, time: time))
         if activeTouches.isEmpty {
-            directPointerActive = false
+            pointer.directPointerActive = false
         }
     }
 
     func touchesCancelled() {
         activeTouches.removeAll()
-        directPointerActive = false
+        pointer.directPointerActive = false
         apply(engine.cancelled())
     }
 
@@ -97,7 +117,7 @@ final class InputController: ObservableObject {
     func setMode(_ mode: Mode) {
         guard mode != self.mode else { return }
         activeTouches.removeAll()
-        directPointerActive = false
+        pointer.directPointerActive = false
         apply(engine.cancelled())
         self.mode = mode
         engine = Self.makeEngine(mode)
@@ -189,19 +209,19 @@ final class InputController: ObservableObject {
         for output in outputs {
             switch output {
             case .move(let point):
-                cursor = geometry.normalized(point)
-                if mode == .direct && !activeTouches.isEmpty {
-                    directPointerActive = true
+                pointer.cursor = geometry.normalized(point)
+                if mode.isDirect && !activeTouches.isEmpty {
+                    pointer.directPointerActive = true
                 }
-                sink(.mouseMove(x: cursor.x, y: cursor.y))
+                sink(.mouseMove(x: pointer.cursor.x, y: pointer.cursor.y))
             case .moveBy(let delta):
                 let size = geometry.displayedSize
                 guard size.width > 0, size.height > 0 else { continue }
-                cursor = (
-                    min(max(cursor.x + Double(delta.dx / size.width), 0), 1),
-                    min(max(cursor.y + Double(delta.dy / size.height), 0), 1)
+                pointer.cursor = (
+                    min(max(pointer.cursor.x + Double(delta.dx / size.width), 0), 1),
+                    min(max(pointer.cursor.y + Double(delta.dy / size.height), 0), 1)
                 )
-                sink(.mouseMove(x: cursor.x, y: cursor.y))
+                sink(.mouseMove(x: pointer.cursor.x, y: pointer.cursor.y))
             case .press(let button, let target):
                 let at = position(target)
                 sink(.mouseButton(button, down: true, x: at.x, y: at.y))
@@ -226,11 +246,11 @@ final class InputController: ObservableObject {
     private func position(_ target: PointerOutput.Target) -> (x: Double, y: Double) {
         switch target {
         case .point(let point):
-            cursor = geometry.normalized(point)
+            pointer.cursor = geometry.normalized(point)
         case .cursor:
             break
         }
-        return cursor
+        return pointer.cursor
     }
 
     private func click(_ button: InputEvent.MouseButton, at point: (x: Double, y: Double)) {
@@ -261,7 +281,8 @@ final class InputController: ObservableObject {
 
     private static func makeEngine(_ mode: Mode) -> TouchEngine {
         switch mode {
-        case .direct: return DirectTouchEngine()
+        case .direct: return DirectTouchEngine(immediateDrag: false)
+        case .directDrag: return DirectTouchEngine(immediateDrag: true)
         case .trackpad: return TrackpadEngine()
         }
     }

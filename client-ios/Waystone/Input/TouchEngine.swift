@@ -47,9 +47,13 @@ protocol TouchEngine {
 /// Thresholds shared by both engines; from the design doc, section 5.2.
 enum TouchTuning {
     /// A press shorter than this is a click; holding it this long grabs.
-    static let holdDuration: TimeInterval = 0.16
-    /// A finger that drifts less than this is still "stationary", in points.
+    static let holdDuration: TimeInterval = 0.08
+    /// A finger that drifts less than this is still "stationary" (trackpad), in points.
     static let slop: CGFloat = 8
+    /// Relaxed stationary tolerance while waiting to grab in direct-touch mode.
+    static let directHoldSlop: CGFloat = 16
+    /// Tiny travel threshold in direct-drag mode before grabbing from the press origin.
+    static let directDragSlop: CGFloat = 2
     /// Two fingers down and up within this is a right click.
     static let twoFingerTapDuration: TimeInterval = 0.2
     /// Two-finger motion below this is still a tap, in points.

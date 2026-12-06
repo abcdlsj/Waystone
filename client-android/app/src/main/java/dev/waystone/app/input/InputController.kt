@@ -17,7 +17,10 @@ class InputController(
 ) {
     enum class Mode(val key: String, val title: String) {
         DIRECT("direct", "直点"),
+        DIRECT_DRAG("directDrag", "直拖"),
         TRACKPAD("trackpad", "触控板");
+
+        val isDirect: Boolean get() = this == DIRECT || this == DIRECT_DRAG
 
         companion object {
             fun fromKey(key: String?): Mode = entries.firstOrNull { it.key == key } ?: DIRECT
@@ -188,7 +191,7 @@ class InputController(
                 is PointerOutput.Move -> {
                     val pos = _geometry.value.normalized(output.to)
                     _cursor.value = pos
-                    if (_mode.value == Mode.DIRECT && activeTouches.isNotEmpty()) {
+                    if (_mode.value.isDirect && activeTouches.isNotEmpty()) {
                         _directPointerActive.value = true
                     }
                     sink(InputEvent.MouseMove(pos.first, pos.second))
@@ -264,7 +267,8 @@ class InputController(
         }
 
         private fun makeEngine(mode: Mode): TouchEngine = when (mode) {
-            Mode.DIRECT -> DirectTouchEngine()
+            Mode.DIRECT -> DirectTouchEngine(immediateDrag = false)
+            Mode.DIRECT_DRAG -> DirectTouchEngine(immediateDrag = true)
             Mode.TRACKPAD -> TrackpadEngine()
         }
     }

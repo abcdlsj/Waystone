@@ -46,6 +46,7 @@ pub struct SessionSnapshot {
     pub codec: String,
     pub status: String, // "connecting" | "connected" | "reconnecting"
     pub relayed: bool,
+    pub lan: bool,
     pub rtt_ms: Option<u32>,
     pub tunnel_ready: bool,
     pub forwards: Vec<ForwardStatus>,
@@ -444,6 +445,7 @@ async fn pool_loop(
                                         codec: video_codec.to_string(),
                                         status: "connecting".into(),
                                         relayed: false,
+                                        lan: false,
                                         rtt_ms: None,
                                         tunnel_ready: false,
                                         forwards: Vec::new(),
@@ -530,11 +532,17 @@ async fn pool_loop(
                                 }
                             });
                         }
-                        Some(Event::PathUpdate { rtt_ms, relayed, .. }) => {
+                        Some(Event::PathUpdate {
+                            rtt_ms,
+                            relayed,
+                            lan,
+                            ..
+                        }) => {
                             update_snapshot(&app, &snapshot, |s| {
                                 if let Some(ss) = s.session.as_mut() {
                                     ss.rtt_ms = rtt_ms;
                                     ss.relayed = relayed;
+                                    ss.lan = lan;
                                 }
                             });
                         }

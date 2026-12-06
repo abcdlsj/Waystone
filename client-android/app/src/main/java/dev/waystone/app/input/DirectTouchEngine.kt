@@ -10,7 +10,9 @@ import dev.waystone.app.protocol.InputEvent
  * - hold still for hold time: grab (left button down) and drag;
  * - two fingers: right-click tap, scroll, or pinch zoom.
  */
-class DirectTouchEngine : TouchEngine {
+class DirectTouchEngine(
+    private val immediateDrag: Boolean = false,
+) : TouchEngine {
     sealed class State {
         data object Idle : State()
         data class Pending(val touch: Int, val start: Point2D, val at: Double) : State()
@@ -54,7 +56,17 @@ class DirectTouchEngine : TouchEngine {
         return when (val current = state) {
             is State.Pending -> {
                 val point = touches[current.touch] ?: return emptyList()
-                if (distance(point, current.start) > TouchTuning.SLOP) {
+                if (immediateDrag) {
+                    if (distance(point, current.start) > TouchTuning.DIRECT_DRAG_SLOP) {
+                        val outputs = grab(current.touch, current.start)
+                        state = State.Dragging(current.touch, point)
+                        outputs + PointerOutput.Move(point)
+                    } else if (time - current.at >= TouchTuning.HOLD_DURATION) {
+                        grab(current.touch, point)
+                    } else {
+                        emptyList()
+                    }
+                } else if (distance(point, current.start) > TouchTuning.DIRECT_HOLD_SLOP) {
                     state = State.Hovering(current.touch)
                     listOf(PointerOutput.Move(point))
                 } else if (time - current.at >= TouchTuning.HOLD_DURATION) {

@@ -42,6 +42,7 @@ export interface SessionSnapshot {
   codec: string;
   status: "connecting" | "connected" | "reconnecting";
   relayed: boolean;
+  lan: boolean;
   rtt_ms: number | null;
   tunnel_ready: boolean;
   forwards: ForwardStatus[];

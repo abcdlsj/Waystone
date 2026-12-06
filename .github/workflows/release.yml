@@ -123,7 +123,8 @@ jobs:
         shell: bash
         env:
           WAYSTONE_STRICT_RESOURCES: "1"
-        run: cargo build --release -p waystone-host
+        run: |
+          WAYSTONE_BUILD_SHA="$(git rev-parse --short HEAD)" cargo build --release -p waystone-host
 
       # The installer embeds the host executable as its payload: `build.rs` reads
       # WAYSTONE_HOST_EXE. Building setup first would compile fine but install an
@@ -136,7 +137,8 @@ jobs:
           WAYSTONE_HOST_EXE: ${{ github.workspace }}/target/release/waystone-host.exe
           WAYSTONE_REQUIRE_PAYLOAD: "1"
           WAYSTONE_STRICT_RESOURCES: "1"
-        run: cargo build --release -p waystone-setup
+        run: |
+          WAYSTONE_BUILD_SHA="$(git rev-parse --short HEAD)" cargo build --release -p waystone-setup
 
       - name: Verify installer actually carries the payload
         shell: bash

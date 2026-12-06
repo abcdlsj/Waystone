@@ -300,22 +300,83 @@ impl Drop for Injector {
 
 fn run(display: Display, commands: mpsc::Receiver<Command>) {
     let mut state = InputState::new(display);
-    for command in commands {
-        let actions = match command {
+    let mut pending: Option<Command> = None;
+    loop {
+        let command = match pending.take() {
+            Some(cmd) => cmd,
+            None => match commands.recv() {
+                Ok(cmd) => cmd,
+                Err(_) => break,
+            },
+        };
+        let (event, next_pending) = match command {
             Command::Frame(frame) => match InputEvent::decode(&frame) {
-                Ok(event) => {
-                    debug!("input {event:?}");
-                    state.handle(event, Instant::now())
-                }
+                Ok(InputEvent::MouseMove { x, y }) => coalesce_mouse_moves((x, y), &commands),
+                Ok(event) => (event, None),
                 Err(error) => {
                     warn!("dropping input frame: {error}");
                     continue;
                 }
             },
-            Command::ReleaseAll => state.release_all(),
+            Command::ReleaseAll => {
+                state.release_all().iter().for_each(platform::post);
+                continue;
+            }
             Command::Stop => break,
         };
-        actions.iter().for_each(platform::post);
+        pending = next_pending;
+        debug!("input {event:?}");
+        state
+            .handle(event, Instant::now())
+            .iter()
+            .for_each(platform::post);
+    }
+}
+
+/// Collapses any back-to-back queued `MouseMove` frames into the most recent
+/// coordinates while preserving ordering against buttons, keys and control
+/// commands.
+fn coalesce_mouse_moves(
+    initial: (u16, u16),
+    commands: &mpsc::Receiver<Command>,
+) -> (InputEvent, Option<Command>) {
+    let mut latest = initial;
+    loop {
+        match commands.try_recv() {
+            Ok(Command::Frame(frame)) => match InputEvent::decode(&frame) {
+                Ok(InputEvent::MouseMove { x, y }) => {
+                    latest = (x, y);
+                }
+                Ok(_) => {
+                    return (
+                        InputEvent::MouseMove {
+                            x: latest.0,
+                            y: latest.1,
+                        },
+                        Some(Command::Frame(frame)),
+                    )
+                }
+                Err(error) => warn!("dropping input frame: {error}"),
+            },
+            Ok(other) => {
+                return (
+                    InputEvent::MouseMove {
+                        x: latest.0,
+                        y: latest.1,
+                    },
+                    Some(other),
+                );
+            }
+            Err(_) => {
+                return (
+                    InputEvent::MouseMove {
+                        x: latest.0,
+                        y: latest.1,
+                    },
+                    None,
+                );
+            }
+        }
     }
 }
 
@@ -476,5 +537,41 @@ mod tests {
         assert!(state
             .handle(click(MouseButton::Left, false), Instant::now())
             .is_empty());
+    }
+
+    #[test]
+    fn coalesces_back_to_back_mouse_moves_without_reordering_buttons() {
+        let (tx, rx) = mpsc::channel();
+        tx.send(Command::Frame(
+            InputEvent::MouseMove { x: 100, y: 200 }.to_bytes(),
+        ))
+        .unwrap();
+        tx.send(Command::Frame(
+            InputEvent::MouseMove { x: 300, y: 400 }.to_bytes(),
+        ))
+        .unwrap();
+        let press = click(MouseButton::Left, true).to_bytes();
+        tx.send(Command::Frame(press.clone())).unwrap();
+        tx.send(Command::Frame(
+            InputEvent::MouseMove { x: 500, y: 600 }.to_bytes(),
+        ))
+        .unwrap();
+
+        let (merged, pending) = coalesce_mouse_moves((10, 20), &rx);
+        assert_eq!(merged, InputEvent::MouseMove { x: 300, y: 400 });
+        match pending {
+            Some(Command::Frame(bytes)) => assert_eq!(bytes, press),
+            _ => panic!("expected button press to be preserved in order"),
+        }
+        // The move after the button press remains in the channel.
+        match rx.try_recv() {
+            Ok(Command::Frame(bytes)) => {
+                assert_eq!(
+                    InputEvent::decode(&bytes),
+                    Ok(InputEvent::MouseMove { x: 500, y: 600 })
+                );
+            }
+            _ => panic!("expected trailing mouse move to remain queued"),
+        }
     }
 }

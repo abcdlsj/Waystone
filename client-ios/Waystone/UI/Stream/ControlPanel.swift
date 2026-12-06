@@ -261,7 +261,7 @@ struct PathCapsule: View {
 
     private var label: String {
         if isStalled { return "网络波动" }
-        let kind = path.relayed ? "TURN 中继" : "P2P 直连"
+        let kind = path.relayed ? "TURN 中继" : (path.lan ? "局域网直连" : "P2P 直连")
         guard let rtt = path.rttMs else { return kind }
         return "\(kind) · \(rtt) ms"
     }

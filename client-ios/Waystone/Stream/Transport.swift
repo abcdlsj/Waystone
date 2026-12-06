@@ -14,7 +14,7 @@ final class Transport {
         case localCandidate(String)
         case connected
         case disconnected
-        case path(relayed: Bool, rttMs: UInt32?)
+        case path(relayed: Bool, lan: Bool, rttMs: UInt32?)
         case closed(String)
     }
 
@@ -142,6 +142,7 @@ private final class Callbacks {
         case "path_update":
             return .path(
                 relayed: json["relayed"] as? Bool ?? false,
+                lan: json["lan"] as? Bool ?? false,
                 rttMs: (json["rttMs"] as? NSNumber)?.uint32Value)
         case "closed": return .closed(json["reason"] as? String ?? "")
         default: return nil

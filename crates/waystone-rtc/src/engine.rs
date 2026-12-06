@@ -130,6 +130,7 @@ pub enum Event {
     PathUpdate {
         rtt_ms: Option<u32>,
         relayed: bool,
+        lan: bool,
         estimated_bitrate: Option<u32>,
     },
     /// The remote peer asked for a fresh keyframe.
@@ -509,6 +510,7 @@ struct Driver {
     /// Local and remote address of the pair media currently flows on.
     path: Option<(SocketAddr, SocketAddr)>,
     relayed: bool,
+    lan: bool,
     rtt_ms: Option<u32>,
     estimated_bitrate: Option<u32>,
     /// Local address each wildcard-socket peer is reached through, for
@@ -607,6 +609,7 @@ impl Driver {
             last_pli: None,
             path: None,
             relayed: false,
+            lan: false,
             rtt_ms: None,
             estimated_bitrate: None,
             routes: HashMap::new(),
@@ -951,9 +954,16 @@ impl Driver {
         }
         self.path = Some((local, remote));
         self.relayed = self.is_relayed(local, remote);
+        self.lan = !self.relayed && is_lan_pair(local.ip(), remote.ip());
         info!(
             "media path {local} -> {remote} ({})",
-            if self.relayed { "relayed" } else { "direct" }
+            if self.relayed {
+                "relayed"
+            } else if self.lan {
+                "lan"
+            } else {
+                "direct"
+            }
         );
         self.apply_bitrate_ceiling();
         self.emit_path();
@@ -979,6 +989,7 @@ impl Driver {
         (self.config.sink)(Event::PathUpdate {
             rtt_ms: self.rtt_ms,
             relayed: self.relayed,
+            lan: self.lan,
             estimated_bitrate: self.estimated_bitrate,
         });
     }
@@ -1385,7 +1396,7 @@ impl Driver {
 
             self.fast_channel = Some(changes.add_channel_with_config(ChannelConfig {
                 label: CHANNEL_INPUT_FAST.to_string(),
-                ordered: false,
+                ordered: true,
                 reliability: Reliability::MaxRetransmits { retransmits: 0 },
                 ..Default::default()
             }));
@@ -1495,7 +1506,15 @@ impl Driver {
                 }
             }
             RtcEvent::PeerStats(stats) => {
-                self.rtt_ms = stats.rtt.map(|rtt| rtt.as_millis() as u32);
+                // Prefer the ICE STUN binding RTT on the nominated pair: it is
+                // measured directly on the active network path and is available
+                // on receive-only controllers where RTP-based `stats.rtt` is not.
+                let rtt = stats
+                    .selected_candidate_pair
+                    .as_ref()
+                    .and_then(|pair| pair.current_round_trip_time)
+                    .or(stats.rtt);
+                self.rtt_ms = rtt.map(|d| d.as_millis() as u32);
                 self.estimated_bitrate = stats.bwe_tx.map(|bitrate| bitrate.as_u64() as u32);
                 match stats.selected_candidate_pair.as_ref() {
                     // The selected pair reports the local base address, which
@@ -1520,7 +1539,7 @@ impl Driver {
             .as_ref()
             .map_or(0, |turn| turn.relay_bitrate_ceiling);
         self.pacer
-            .configure(self.video_bitrate, self.relayed, relay_ceiling);
+            .configure(self.video_bitrate, self.relayed, self.lan, relay_ceiling);
 
         if !self.bwe_enabled {
             return;
@@ -1766,10 +1785,10 @@ fn local_ips() -> Vec<IpAddr> {
             if ip.is_loopback() || ip.is_unspecified() {
                 continue;
             }
-            // Link local addresses are not routable for a viewer on another host
-            // and only produce dead candidates.
+            // Link local and proxy fake-IP (198.18.0.0/15) addresses are not
+            // routable for a viewer on another host and only produce dead candidates.
             if match ip {
-                IpAddr::V4(v4) => v4.is_link_local(),
+                IpAddr::V4(v4) => v4.is_link_local() || is_proxy_fake_ip(v4),
                 IpAddr::V6(v6) => (v6.segments()[0] & 0xffc0) == 0xfe80,
             } {
                 continue;
@@ -1803,8 +1822,61 @@ fn local_ips() -> Vec<IpAddr> {
 }
 
 fn is_tunnel(name: &str) -> bool {
-    const PREFIXES: [&str; 8] = ["utun", "ipsec", "tun", "tap", "ppp", "awdl", "llw", "gif"];
-    PREFIXES.iter().any(|prefix| name.starts_with(prefix))
+    let lower = name.to_ascii_lowercase();
+    const PREFIXES: [&str; 17] = [
+        "utun",
+        "ipsec",
+        "tun",
+        "tap",
+        "ppp",
+        "awdl",
+        "llw",
+        "gif",
+        "wg",
+        "tailscale",
+        "zt",
+        "vethernet",
+        "docker",
+        "br-",
+        "veth",
+        "virbr",
+        "vmnet",
+    ];
+    const SUBSTRINGS: [&str; 10] = [
+        "wintun",
+        "clash",
+        "mihomo",
+        "sing-tun",
+        "hyper-v",
+        "wsl",
+        "vmware",
+        "virtualbox",
+        "vboxnet",
+        "zerotier",
+    ];
+    PREFIXES.iter().any(|prefix| lower.starts_with(prefix))
+        || SUBSTRINGS.iter().any(|needle| lower.contains(needle))
+}
+
+/// True for RFC 2544 benchmark addresses (`198.18.0.0/15`), commonly used by
+/// transparent proxy TUN adapters (Clash / Mihomo / Surge) as fake-IP pools.
+fn is_proxy_fake_ip(ip: std::net::Ipv4Addr) -> bool {
+    let [a, b, _, _] = ip.octets();
+    a == 198 && (b == 18 || b == 19)
+}
+
+/// True when `ip` is a local-network address (RFC 1918 private, loopback, or
+/// IPv6 unique-local `fc00::/7`).
+fn is_lan_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_private() || v4.is_loopback(),
+        IpAddr::V6(v6) => v6.is_loopback() || (v6.segments()[0] & 0xfe00) == 0xfc00,
+    }
+}
+
+/// True when both endpoints of a direct pair are local-network addresses.
+fn is_lan_pair(local: IpAddr, remote: IpAddr) -> bool {
+    is_lan_ip(local) && is_lan_ip(remote)
 }
 
 /// True when a packet to `ip` can leave this machine.
@@ -2006,8 +2078,49 @@ mod tests {
     fn tunnel_interfaces_are_skipped() {
         assert!(is_tunnel("utun4"));
         assert!(is_tunnel("awdl0"));
+        assert!(is_tunnel("vEthernet (WSL)"));
+        assert!(is_tunnel("vEthernet (Default Switch)"));
+        assert!(is_tunnel("Clash"));
+        assert!(is_tunnel("Meta-Mihomo"));
+        assert!(is_tunnel("VMware Network Adapter VMnet8"));
+        assert!(is_tunnel("Tailscale"));
         assert!(!is_tunnel("en0"));
         assert!(!is_tunnel("bridge100"));
+        assert!(!is_tunnel("Wi-Fi"));
+        assert!(!is_tunnel("Ethernet"));
+    }
+
+    #[test]
+    fn classifies_lan_and_proxy_fake_ips() {
+        assert!(is_proxy_fake_ip("198.18.0.1".parse().unwrap()));
+        assert!(is_proxy_fake_ip("198.19.255.254".parse().unwrap()));
+        assert!(!is_proxy_fake_ip("192.168.1.10".parse().unwrap()));
+
+        assert!(is_lan_pair(
+            "192.168.1.10".parse().unwrap(),
+            "192.168.1.20".parse().unwrap()
+        ));
+        assert!(is_lan_pair(
+            "10.0.0.2".parse().unwrap(),
+            "10.0.0.5".parse().unwrap()
+        ));
+        assert!(is_lan_pair(
+            "127.0.0.1".parse().unwrap(),
+            "127.0.0.1".parse().unwrap()
+        ));
+        assert!(is_lan_pair(
+            "fd00::1".parse().unwrap(),
+            "fd00::2".parse().unwrap()
+        ));
+        // Hairpin / public srflx pair is direct P2P, not LAN.
+        assert!(!is_lan_pair(
+            "192.168.1.10".parse().unwrap(),
+            "111.229.126.86".parse().unwrap()
+        ));
+        assert!(!is_lan_pair(
+            "111.229.126.86".parse().unwrap(),
+            "111.229.126.86".parse().unwrap()
+        ));
     }
 
     #[test]

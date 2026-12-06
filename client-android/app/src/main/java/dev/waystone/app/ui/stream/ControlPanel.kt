@@ -341,10 +341,15 @@ fun PathCapsule(
     path: StreamSession.PathInfo,
 ) {
     val stalled = stage is StreamSession.Stage.Stalled
+    val kind = when {
+        path.relayed -> "TURN 中继"
+        path.lan -> "局域网直连"
+        else -> "P2P 直连"
+    }
     val label = when {
         stalled -> "网络波动"
-        path.rttMs != null -> "${if (path.relayed) "TURN 中继" else "P2P 直连"} · ${path.rttMs} ms"
-        else -> if (path.relayed) "TURN 中继" else "P2P 直连"
+        path.rttMs != null -> "$kind · ${path.rttMs} ms"
+        else -> kind
     }
     val dotColor = when {
         stalled -> WaystoneTheme.Coral

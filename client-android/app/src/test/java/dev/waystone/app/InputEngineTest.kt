@@ -55,10 +55,26 @@ class InputEngineTest {
 
         // Hold past holdDuration -> grab + drag + release
         engine.began(3, Point2D(50f, 50f), 3.0)
-        val grabOut = engine.tick(3.2)
+        val grabOut = engine.tick(3.1)
         assertTrue(grabOut.any { it is PointerOutput.Press && it.button == InputEvent.MouseButton.LEFT })
         val releaseOut = engine.ended(3, Point2D(80f, 50f), 3.4)
         assertTrue(releaseOut.any { it is PointerOutput.Release && it.button == InputEvent.MouseButton.LEFT })
+    }
+
+    @Test
+    fun directDragStartsImmediatelyOnMoveAndStillClicksOnTap() {
+        val engine = DirectTouchEngine(immediateDrag = true)
+        assertTrue(engine.began(1, Point2D(100f, 100f), 1.0).isEmpty())
+        val dragStart = engine.moved(mapOf(1 to Point2D(110f, 100f)), 1.01)
+        assertTrue(dragStart.any { it is PointerOutput.Press && it.button == InputEvent.MouseButton.LEFT })
+        assertEquals(PointerOutput.Move(Point2D(110f, 100f)), dragStart.last())
+        val drop = engine.ended(1, Point2D(180f, 120f), 1.1)
+        assertTrue(drop.any { it is PointerOutput.Release && it.button == InputEvent.MouseButton.LEFT })
+
+        // Quick tap still clicks
+        assertTrue(engine.began(2, Point2D(50f, 50f), 2.0).isEmpty())
+        val tap = engine.ended(2, Point2D(50f, 50f), 2.04)
+        assertTrue(tap.any { it is PointerOutput.Click && it.button == InputEvent.MouseButton.LEFT })
     }
 
     @Test

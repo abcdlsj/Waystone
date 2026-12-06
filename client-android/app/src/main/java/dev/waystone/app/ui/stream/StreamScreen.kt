@@ -63,9 +63,6 @@ fun StreamScreen(
 
     val input = session.input
     val geometry by input.geometry.collectAsState()
-    val touchMode by input.mode.collectAsState()
-    val cursor by input.cursor.collectAsState()
-    val directPointerActive by input.directPointerActive.collectAsState()
     val presetId by preferences.presetId.collectAsState()
 
     var panelOpen by remember { mutableStateOf(false) }
@@ -96,12 +93,7 @@ fun StreamScreen(
             modifier = Modifier.fillMaxSize(),
         )
 
-        val pointerPos = geometry.surfacePoint(cursor.first, cursor.second)
-        if (touchMode == InputController.Mode.TRACKPAD) {
-            LocalCursor(position = pointerPos)
-        } else if (directPointerActive) {
-            DirectTouchReticle(position = pointerPos)
-        }
+        PointerOverlay(input = input, geometry = geometry)
 
         if (stage != StreamSession.Stage.Connecting) {
             HotkeyLayer(
@@ -179,6 +171,22 @@ fun StreamScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PointerOverlay(
+    input: InputController,
+    geometry: dev.waystone.app.input.PictureGeometry,
+) {
+    val touchMode by input.mode.collectAsState()
+    val cursor by input.cursor.collectAsState()
+    val directPointerActive by input.directPointerActive.collectAsState()
+    val pointerPos = geometry.surfacePoint(cursor.first, cursor.second)
+    if (touchMode == InputController.Mode.TRACKPAD) {
+        LocalCursor(position = pointerPos)
+    } else if (directPointerActive) {
+        DirectTouchReticle(position = pointerPos)
     }
 }
 

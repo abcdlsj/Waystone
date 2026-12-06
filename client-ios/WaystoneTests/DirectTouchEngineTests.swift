@@ -8,14 +8,14 @@ final class DirectTouchEngineTests: XCTestCase {
     func testQuickStillPressClicks() {
         var engine = DirectTouchEngine()
         XCTAssertEqual(engine.began(1, at: a, time: 0), [])
-        XCTAssertEqual(engine.ended(1, at: a, time: 0.1), [.move(to: a), .click(.left, at: .point(a))])
+        XCTAssertEqual(engine.ended(1, at: a, time: 0.05), [.move(to: a), .click(.left, at: .point(a))])
     }
 
     func testMovingEarlyHoversAndLiftingNeverClicks() {
         var engine = DirectTouchEngine()
         _ = engine.began(1, at: a, time: 0)
-        let b = CGPoint(x: 120, y: 100)
-        XCTAssertEqual(engine.moved([1: b], time: 0.05), [.move(to: b)])
+        let b = CGPoint(x: 125, y: 100)
+        XCTAssertEqual(engine.moved([1: b], time: 0.04), [.move(to: b)])
         let c = CGPoint(x: 200, y: 100)
         XCTAssertEqual(engine.moved([1: c], time: 0.3), [.move(to: c)])
         XCTAssertEqual(engine.ended(1, at: c, time: 0.4), [])
@@ -25,9 +25,9 @@ final class DirectTouchEngineTests: XCTestCase {
         var engine = DirectTouchEngine()
         _ = engine.began(1, at: a, time: 0)
         XCTAssertEqual(engine.deadline, TouchTuning.holdDuration)
-        // Nothing moved: the timer fires the grab.
-        XCTAssertEqual(engine.tick(time: 0.1), [])
-        XCTAssertEqual(engine.tick(time: 0.17), [.move(to: a), .press(.left, at: .point(a)), .haptic(.grab)])
+        // Nothing moved: the timer fires the grab at 80 ms.
+        XCTAssertEqual(engine.tick(time: 0.05), [])
+        XCTAssertEqual(engine.tick(time: 0.09), [.move(to: a), .press(.left, at: .point(a)), .haptic(.grab)])
         let b = CGPoint(x: 300, y: 200)
         XCTAssertEqual(engine.moved([1: b], time: 0.3), [.move(to: b)])
         XCTAssertEqual(engine.ended(1, at: b, time: 0.5), [.release(.left, at: .point(b))])
@@ -37,9 +37,29 @@ final class DirectTouchEngineTests: XCTestCase {
     func testDriftInsideSlopStillGrabs() {
         var engine = DirectTouchEngine()
         _ = engine.began(1, at: a, time: 0)
-        let near = CGPoint(x: 104, y: 103)
-        XCTAssertEqual(engine.moved([1: near], time: 0.05), [])
-        XCTAssertEqual(engine.moved([1: near], time: 0.2), [.move(to: near), .press(.left, at: .point(near)), .haptic(.grab)])
+        // 10 pt drift is within the relaxed 16 pt slop.
+        let near = CGPoint(x: 108, y: 106)
+        XCTAssertEqual(engine.moved([1: near], time: 0.04), [])
+        XCTAssertEqual(engine.moved([1: near], time: 0.1), [.move(to: near), .press(.left, at: .point(near)), .haptic(.grab)])
+    }
+
+    func testImmediateDragGrabsOnFirstMoveWithoutHoldPause() {
+        var engine = DirectTouchEngine(immediateDrag: true)
+        XCTAssertEqual(engine.began(1, at: a, time: 0), [])
+        let b = CGPoint(x: 112, y: 100)
+        XCTAssertEqual(
+            engine.moved([1: b], time: 0.01),
+            [.move(to: a), .press(.left, at: .point(a)), .haptic(.grab), .move(to: b)])
+        let c = CGPoint(x: 240, y: 150)
+        XCTAssertEqual(engine.moved([1: c], time: 0.05), [.move(to: c)])
+        XCTAssertEqual(engine.ended(1, at: c, time: 0.1), [.release(.left, at: .point(c))])
+        XCTAssertEqual(engine.state, .idle)
+    }
+
+    func testImmediateDragQuickTapStillClicks() {
+        var engine = DirectTouchEngine(immediateDrag: true)
+        XCTAssertEqual(engine.began(1, at: a, time: 0), [])
+        XCTAssertEqual(engine.ended(1, at: a, time: 0.05), [.move(to: a), .click(.left, at: .point(a))])
     }
 
     func testTwoFingerTapRightClicksAtTheMidpoint() {

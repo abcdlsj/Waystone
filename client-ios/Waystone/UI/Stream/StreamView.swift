@@ -32,13 +32,8 @@ private struct StreamContent: View {
                 .ignoresSafeArea()
                 .accessibilityIdentifier("stream-surface")
 
-            if input.mode == .trackpad {
-                LocalCursor(position: input.geometry.surfacePoint(x: input.cursor.x, y: input.cursor.y))
-                    .ignoresSafeArea()
-            } else if input.directPointerActive {
-                DirectTouchReticle(position: input.geometry.surfacePoint(x: input.cursor.x, y: input.cursor.y))
-                    .ignoresSafeArea()
-            }
+            PointerOverlay(pointer: input.pointer, mode: input.mode, geometry: input.geometry)
+                .ignoresSafeArea()
 
             if session.stage != .connecting {
                 HotkeyLayer(preset: preferences.preset, input: input)
@@ -92,6 +87,23 @@ private struct StreamContent: View {
         case .stalled: return .stalled
         case .connecting: return .degraded
         default: return session.path.relayed ? .degraded : .good
+        }
+    }
+}
+
+/// Isolated cursor overlay so 60/120 Hz pointer motion never invalidates the
+/// surrounding stream surface, hotkey layer, or floating ball.
+private struct PointerOverlay: View {
+    @ObservedObject var pointer: InputController.PointerState
+    var mode: InputController.Mode
+    var geometry: PictureGeometry
+
+    var body: some View {
+        let position = geometry.surfacePoint(x: pointer.cursor.x, y: pointer.cursor.y)
+        if mode == .trackpad {
+            LocalCursor(position: position)
+        } else if pointer.directPointerActive {
+            DirectTouchReticle(position: position)
         }
     }
 }

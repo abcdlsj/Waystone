@@ -240,6 +240,7 @@ export default function App() {
                 codec: preset.codec,
                 status: "connected",
                 relayed: false,
+                lan: true,
                 rtt_ms: peer.rtt_ms ?? 7,
                 tunnel_ready: true,
                 forwards: (prev.saved_forwards[peer.device.id] ?? []).map(
@@ -566,7 +567,9 @@ export default function App() {
                       {snapshot.session.status === "connected"
                         ? snapshot.session.relayed
                           ? "RELAYED"
-                          : "DIRECT P2P"
+                          : snapshot.session.lan
+                            ? "LAN DIRECT"
+                            : "DIRECT P2P"
                         : "CONNECTING"}
                     </span>
                     {snapshot.session.rtt_ms !== null && (

@@ -525,11 +525,13 @@ fn control_json(event: &Event) -> Vec<u8> {
         Event::PathUpdate {
             rtt_ms,
             relayed,
+            lan,
             estimated_bitrate,
         } => serde_json::json!({
             "kind": "path_update",
             "rttMs": rtt_ms,
             "relayed": relayed,
+            "lan": lan,
             "estimatedBitrate": estimated_bitrate,
         }),
         Event::KeyframeRequest => serde_json::json!({"kind": "keyframe_request"}),

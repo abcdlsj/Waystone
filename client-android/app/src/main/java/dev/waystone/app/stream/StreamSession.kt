@@ -59,6 +59,7 @@ class StreamSession(
 
     data class PathInfo(
         val relayed: Boolean = false,
+        val lan: Boolean = false,
         val rttMs: Int? = null,
     )
 
@@ -271,6 +272,7 @@ class StreamSession(
             is Transport.ControlEvent.Path -> {
                 _path.value = PathInfo(
                     relayed = event.relayed,
+                    lan = event.lan,
                     rttMs = event.rttMs ?: _path.value.rttMs,
                 )
             }

@@ -39,8 +39,10 @@ interface TouchEngine {
 
 /** Thresholds shared by both engines; from design doc section 5.2 (in dp). */
 object TouchTuning {
-    const val HOLD_DURATION: Double = 0.16
+    const val HOLD_DURATION: Double = 0.08
     const val SLOP: Float = 8f
+    const val DIRECT_HOLD_SLOP: Float = 16f
+    const val DIRECT_DRAG_SLOP: Float = 2f
     const val TWO_FINGER_TAP_DURATION: Double = 0.2
     const val TWO_FINGER_SLOP: Float = 10f
 }

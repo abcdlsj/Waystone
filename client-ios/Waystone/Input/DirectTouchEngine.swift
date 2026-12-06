@@ -23,8 +23,15 @@ struct DirectTouchEngine: TouchEngine {
         case draining
     }
 
+    /// When true, dragging starts immediately once the finger moves (no hold
+    /// pause), ideal for card games where players want zero-delay card drags.
+    let immediateDrag: Bool
     private(set) var state: State = .idle
     private var active: [Int: CGPoint] = [:]
+
+    init(immediateDrag: Bool = false) {
+        self.immediateDrag = immediateDrag
+    }
 
     var deadline: TimeInterval? {
         if case .pending(_, _, let start) = state { return start + TouchTuning.holdDuration }
@@ -52,7 +59,19 @@ struct DirectTouchEngine: TouchEngine {
         switch state {
         case .pending(let touch, let start, let startedAt):
             guard let point = touches[touch] else { return [] }
-            if distance(point, start) > TouchTuning.slop {
+            if immediateDrag {
+                if distance(point, start) > TouchTuning.directDragSlop {
+                    var outputs = grab(touch: touch, at: start)
+                    state = .dragging(touch: touch, last: point)
+                    outputs.append(.move(to: point))
+                    return outputs
+                }
+                if time - startedAt >= TouchTuning.holdDuration {
+                    return grab(touch: touch, at: point)
+                }
+                return []
+            }
+            if distance(point, start) > TouchTuning.directHoldSlop {
                 state = .hovering(touch: touch)
                 return [.move(to: point)]
             }

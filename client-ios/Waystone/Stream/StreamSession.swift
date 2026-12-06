@@ -31,6 +31,7 @@ final class StreamSession: ObservableObject, Identifiable, SessionMessageHandler
 
     struct Path: Equatable {
         var relayed = false
+        var lan = false
         var rttMs: UInt32?
     }
 
@@ -235,8 +236,8 @@ final class StreamSession: ObservableObject, Identifiable, SessionMessageHandler
             requestKeyframe()
         case .disconnected:
             Log.session.info("ICE disconnected")
-        case .path(let relayed, let rtt):
-            path = Path(relayed: relayed, rttMs: rtt ?? path.rttMs)
+        case .path(let relayed, let lan, let rtt):
+            path = Path(relayed: relayed, lan: lan, rttMs: rtt ?? path.rttMs)
         case .closed(let reason):
             end(Ending(title: "连接已关闭", message: reason))
         }
