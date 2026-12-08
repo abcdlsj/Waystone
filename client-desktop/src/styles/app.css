@@ -1,6 +1,33 @@
 /* Waystone Desktop — Pure-Black Monochrome Console Ledger
  * Visual tokens aligned 1:1 with `client-ios/Waystone/UI/Shared/WaystoneTheme.swift`.
  */
+
+/* Space Grotesk — bundled offline (SIL OFL 1.1, see ./fonts/OFL-SpaceGrotesk.txt).
+ * `size-adjust: 108%` aligns Space Grotesk's x-height with PingFang SC. */
+@font-face {
+  font-family: "Space Grotesk";
+  font-style: normal;
+  font-weight: 300 700;
+  font-display: swap;
+  size-adjust: 108%;
+  src: url("./fonts/SpaceGrotesk-Variable.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
+    U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215,
+    U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: "Space Grotesk";
+  font-style: normal;
+  font-weight: 300 700;
+  font-display: swap;
+  size-adjust: 108%;
+  src: url("./fonts/SpaceGrotesk-VariableExt.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304,
+    U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4,
+    U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
 :root {
   --canvas: #000000;
   --ledger: #050505;
@@ -8,9 +35,12 @@
   --surface-raised: #141414;
   --footer: #030303;
 
-  --border-subtle: #181818;
-  --border: #242424;
-  --border-strong: #3a3a3a;
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --border: rgba(255, 255, 255, 0.10);
+  --border-strong: rgba(255, 255, 255, 0.18);
+
+  --rim-top: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);
 
   --text-primary: #f5f5f5;
   --text-secondary: #8a8a8a;
@@ -24,8 +54,8 @@
   --amber: #f59e0b;
   --coral: #dc2626;
 
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI",
-    "Inter", system-ui, sans-serif;
+  --font-sans: "Space Grotesk", -apple-system, BlinkMacSystemFont, "SF Pro Text",
+    "PingFang SC", system-ui, sans-serif;
   --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", "Cascadia Mono",
     monospace;
 }
@@ -70,6 +100,11 @@ button {
   cursor: pointer;
   border: none;
   background: transparent;
+  transition: transform 150ms var(--ease-out-quint);
+}
+
+button:active:not(:disabled) {
+  transform: scale(0.98);
 }
 
 button:disabled {
@@ -242,7 +277,8 @@ code {
   text-align: left;
   border-bottom: 1px solid var(--border-subtle);
   background: transparent;
-  transition: background 80ms ease-out;
+  transition: background 150ms var(--ease-out-quint),
+    transform 150ms var(--ease-out-quint);
 }
 
 .device-row:hover {
@@ -251,6 +287,7 @@ code {
 
 .device-row.is-selected {
   background: var(--surface-raised);
+  box-shadow: var(--rim-top);
 }
 
 .device-row.is-selected::before {
@@ -294,6 +331,7 @@ code {
 .device-row-name {
   font-size: 13px;
   font-weight: 500;
+  letter-spacing: -0.02em;
   color: var(--text-primary);
   white-space: nowrap;
   overflow: hidden;
@@ -303,6 +341,7 @@ code {
 .device-row-rtt {
   font-size: 11px;
   font-weight: 500;
+  font-variant-numeric: tabular-nums;
   flex-shrink: 0;
 }
 
@@ -332,6 +371,7 @@ code {
 .local-name {
   font-size: 12px;
   font-weight: 500;
+  letter-spacing: -0.02em;
   color: var(--text-primary);
   white-space: nowrap;
   overflow: hidden;
@@ -442,8 +482,10 @@ code {
   font-size: 12.5px;
   font-weight: 600;
   letter-spacing: -0.01em;
-  transition: opacity 80ms ease-out, background 80ms ease-out,
-    border-color 80ms ease-out;
+  transition: opacity 150ms var(--ease-out-quint),
+    background 150ms var(--ease-out-quint),
+    border-color 150ms var(--ease-out-quint),
+    transform 150ms var(--ease-out-quint);
 }
 
 .btn-primary {
@@ -494,8 +536,10 @@ code {
   align-items: center;
   justify-content: center;
   color: var(--text-secondary);
-  transition: background 80ms ease-out, color 80ms ease-out,
-    border-color 80ms ease-out;
+  transition: background 150ms var(--ease-out-quint),
+    color 150ms var(--ease-out-quint),
+    border-color 150ms var(--ease-out-quint),
+    transform 150ms var(--ease-out-quint);
 }
 
 .icon-btn:hover:not(:disabled) {
@@ -554,17 +598,19 @@ code {
   padding: 2px;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: 6px;
 }
 
 .segmented button {
   padding: 3px 9px;
   height: 24px;
-  border-radius: 2.5px;
+  border-radius: 4px;
   font-size: 11px;
   font-weight: 500;
   color: var(--text-secondary);
-  transition: background 90ms ease-out, color 90ms ease-out;
+  transition: background 150ms var(--ease-out-quint),
+    color 150ms var(--ease-out-quint),
+    transform 150ms var(--ease-out-quint);
 }
 
 .segmented button:hover {
@@ -590,11 +636,12 @@ code {
 .hw-switch-track {
   width: 32px;
   height: 18px;
-  border-radius: 3px;
+  border-radius: 4px;
   background: var(--surface);
   border: 1px solid var(--border-strong);
   position: relative;
-  transition: background 100ms ease-out, border-color 100ms ease-out;
+  transition: background 150ms var(--ease-out-quint),
+    border-color 150ms var(--ease-out-quint);
 }
 
 .hw-switch-thumb {
@@ -605,7 +652,8 @@ code {
   height: 12px;
   border-radius: 2px;
   background: var(--text-secondary);
-  transition: transform 100ms ease-out, background 100ms ease-out;
+  transition: transform 150ms var(--ease-out-quint),
+    background 150ms var(--ease-out-quint);
 }
 
 .hw-switch.is-on .hw-switch-track {
@@ -680,6 +728,7 @@ code {
   font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.1em;
+  font-variant-numeric: tabular-nums;
   color: var(--text-tertiary);
 }
 
@@ -693,12 +742,14 @@ code {
   font-size: 10.5px;
   font-weight: 500;
   padding: 3px 8px;
-  border-radius: 3px;
+  border-radius: 4px;
   color: var(--text-secondary);
   background: var(--ledger);
   border: 1px solid var(--border-subtle);
-  transition: border-color 80ms ease-out, color 80ms ease-out,
-    background 80ms ease-out;
+  transition: border-color 150ms var(--ease-out-quint),
+    color 150ms var(--ease-out-quint),
+    background 150ms var(--ease-out-quint),
+    transform 150ms var(--ease-out-quint);
 }
 
 .preset-trigger:hover {
@@ -730,7 +781,8 @@ code {
   color: var(--text-primary);
   font-size: 12px;
   outline: none;
-  transition: border-color 80ms ease-out, background 80ms ease-out;
+  transition: border-color 150ms var(--ease-out-quint),
+    background 150ms var(--ease-out-quint);
 }
 
 .input-field::placeholder {
@@ -800,7 +852,7 @@ code {
   align-items: center;
   padding: 11px 28px;
   border-bottom: 1px solid var(--border-subtle);
-  transition: background 80ms ease-out;
+  transition: background 150ms var(--ease-out-quint);
 }
 
 .pf-ledger.is-compact .pf-row {
@@ -827,6 +879,7 @@ code {
 .pf-row-label {
   font-size: 13px;
   font-weight: 500;
+  letter-spacing: -0.02em;
   color: var(--text-primary);
   white-space: nowrap;
   overflow: hidden;
@@ -835,11 +888,13 @@ code {
 
 .pf-conn-count {
   font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
   color: var(--emerald);
 }
 
 .pf-cell-bind {
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
   color: var(--text-primary);
 }
 
@@ -848,6 +903,7 @@ code {
   align-items: center;
   gap: 6px;
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
   color: var(--text-secondary);
 }
 
@@ -873,6 +929,7 @@ code {
   border-top: 1px solid var(--border-subtle);
   font-size: 10px;
   letter-spacing: 0.08em;
+  font-variant-numeric: tabular-nums;
   color: var(--text-tertiary);
   flex-shrink: 0;
 }
@@ -902,7 +959,8 @@ code {
   padding: 28px;
   background: var(--ledger);
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: 8px;
+  box-shadow: var(--rim-top);
 }
 
 .pair-kicker {
@@ -953,6 +1011,7 @@ code {
 .empty-state h2 {
   font-size: 16px;
   font-weight: 600;
+  letter-spacing: -0.02em;
   color: var(--text-primary);
 }
 
@@ -1046,12 +1105,14 @@ code {
   align-items: center;
   gap: 10px;
   padding: 5px 8px 5px 12px;
-  border-radius: 5px;
+  border-radius: 8px;
   background: rgba(6, 6, 6, 0.92);
   backdrop-filter: blur(16px);
   border: 1px solid var(--border);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.7);
-  transition: opacity 140ms ease-out, transform 140ms ease-out;
+  box-shadow: var(--rim-top), 0 8px 24px rgba(0, 0, 0, 0.55),
+    0 2px 6px rgba(0, 0, 0, 0.35);
+  transition: opacity 180ms var(--ease-out-quint),
+    transform 180ms var(--ease-out-quint);
   z-index: 20;
 }
 
@@ -1070,6 +1131,7 @@ code {
 .hud-peer {
   font-weight: 600;
   font-size: 12px;
+  letter-spacing: -0.02em;
   color: var(--text-primary);
 }
 
@@ -1078,8 +1140,9 @@ code {
   align-items: center;
   gap: 4px;
   font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
   padding: 2px 6px;
-  border-radius: 3px;
+  border-radius: 4px;
   background: var(--surface);
   border: 1px solid var(--border);
   color: var(--text-secondary);
@@ -1095,6 +1158,7 @@ code {
 
 .hud-stat {
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
   color: var(--text-secondary);
 }
 
@@ -1116,10 +1180,12 @@ code {
   gap: 4px;
   height: 26px;
   padding: 0 8px;
-  border-radius: 3.5px;
+  border-radius: 4px;
   font-size: 11px;
   color: var(--text-secondary);
-  transition: background 80ms ease-out, color 80ms ease-out;
+  transition: background 150ms var(--ease-out-quint),
+    color 150ms var(--ease-out-quint),
+    transform 150ms var(--ease-out-quint);
 }
 
 .hud-btn:hover {
@@ -1139,6 +1205,7 @@ code {
 
 .hud-count {
   font-size: 10px;
+  font-variant-numeric: tabular-nums;
 }
 
 .stream-drawer {
@@ -1152,7 +1219,8 @@ code {
   background: rgba(5, 5, 5, 0.96);
   backdrop-filter: blur(18px);
   border: 1px solid var(--border);
-  border-radius: 5px;
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.8);
+  border-radius: 8px;
+  box-shadow: var(--rim-top), 0 8px 24px rgba(0, 0, 0, 0.55),
+    0 2px 6px rgba(0, 0, 0, 0.35);
   z-index: 25;
 }
