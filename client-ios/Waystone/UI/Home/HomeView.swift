@@ -394,8 +394,8 @@ private struct HostRow: View {
                                 .monospacedDigit()
                                 .foregroundStyle(WaystoneTheme.latencyColor(for: rtt))
                         }
-                        Text("→")
-                            .font(.system(size: 13, weight: .regular, design: .monospaced))
+                        Image(systemName: "arrow.right")
+                            .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(WaystoneTheme.textTertiary)
                     }
                 } else {
