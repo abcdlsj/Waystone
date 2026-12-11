@@ -34,6 +34,12 @@
   <a href="https://github.com/abcdlsj/Waystone/issues">Issues</a>
 </p>
 
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/desktop.png" width="840" alt="Waystone desktop client showing online hosts, stream presets, and port forwarding">
+</p>
+
 ## Highlights
 
 - **Direct P2P First, TURN Fallback (`waystone-rtc`)**: Single-owner `str0m` WebRTC engine with dual-stack IPv4/IPv6 ICE, UPnP/PCP/NAT-PMP, **NAT3↔NAT4 birthday-attack UDP hole punching**, and an embedded TURN relay with configurable bitrate ceiling.
