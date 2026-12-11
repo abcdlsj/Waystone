@@ -88,8 +88,14 @@ export const StreamStage: React.FC<Props> = ({
     const decoder = new AnnexBDecoder(
       canvas,
       codec,
-      (m) => setMetrics(m),
+      (m) => {
+        setMetrics(m);
+        setDecoderError(null);
+      },
       (err) => setDecoderError(err),
+      () => {
+        invoke("request_keyframe").catch(() => {});
+      },
     );
     registerFrameHandler((pkt) => decoder.pushPacket(pkt));
     return () => {

@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use str0m::change::{SdpAnswer, SdpOffer};
 use str0m::channel::{ChannelConfig, ChannelId, Reliability};
-use str0m::format::Codec;
+use str0m::format::{Codec, CodecExtra};
 use str0m::media::{Direction, Frequency, KeyframeRequestKind, MediaKind, MediaTime, Mid, Pt};
 use str0m::net::{Protocol, Receive};
 use str0m::{
@@ -458,8 +458,15 @@ const REFLEXIVE_RTO: Duration = Duration::from_millis(250);
 /// so unrecoverable loss triggers PLI recovery quickly instead of stalling.
 const REORDERING_SIZE_VIDEO: usize = 8;
 const REORDERING_SIZE_AUDIO: usize = 6;
-/// Minimum spacing between receiver-initiated RTCP PLI requests.
-const PLI_MIN_INTERVAL: Duration = Duration::from_millis(300);
+/// Adaptive receiver-initiated RTCP PLI spacing bounds.
+/// Host-side `KEYFRAME_SPACING` (250 ms) already caps IDR storms; clamping here
+/// to `[150 ms, 300 ms]` speeds up LAN/low-RTT recovery while avoiding bursts on
+/// higher-RTT or lower-bitrate relay paths.
+const PLI_MIN_INTERVAL_FLOOR: Duration = Duration::from_millis(150);
+const PLI_MIN_INTERVAL_CEILING: Duration = Duration::from_millis(300);
+/// Conservative fallback keyframe size (bytes) used to estimate IDR transmit
+/// time before the first keyframe has been observed on this session.
+const DEFAULT_IDR_ESTIMATE_BYTES: usize = 64 * 1024;
 
 struct Driver {
     config: EngineConfig,
@@ -507,6 +514,9 @@ struct Driver {
     /// until a fresh keyframe lands so the decoder does not stall on corrupt refs.
     video_awaiting_keyframe: bool,
     last_pli: Option<Instant>,
+    /// Size of the most recent complete keyframe received, used to estimate IDR
+    /// transmission time for adaptive PLI throttling.
+    last_keyframe_bytes: Option<usize>,
     /// Local and remote address of the pair media currently flows on.
     path: Option<(SocketAddr, SocketAddr)>,
     relayed: bool,
@@ -607,6 +617,7 @@ impl Driver {
             pacer: MediaPacer::new(now, video_bitrate),
             video_awaiting_keyframe: false,
             last_pli: None,
+            last_keyframe_bytes: None,
             path: None,
             relayed: false,
             lan: false,
@@ -1436,18 +1447,23 @@ impl Driver {
             RtcEvent::MediaData(data) => {
                 let keyframe = data.is_keyframe();
                 if Some(data.mid) == self.video_mid {
-                    if !data.contiguous && !keyframe {
+                    let complete_keyframe = keyframe
+                        && keyframe_is_complete(&data.data, &data.codec_extra, data.contiguous);
+                    if !data.contiguous && !complete_keyframe {
                         self.video_awaiting_keyframe = true;
                         self.request_video_pli(data.mid);
                         return;
                     }
                     if self.video_awaiting_keyframe {
-                        if keyframe {
+                        if complete_keyframe {
                             self.video_awaiting_keyframe = false;
                         } else {
                             self.request_video_pli(data.mid);
                             return;
                         }
+                    }
+                    if complete_keyframe {
+                        self.last_keyframe_bytes = Some(data.data.len());
                     }
                     (self.config.sink)(Event::VideoFrame {
                         data: data.data.to_vec(),
@@ -1554,11 +1570,27 @@ impl Driver {
         self.rtc.bwe().set_bitrate(minimum, desired);
     }
 
+    fn effective_video_bitrate(&self) -> Option<u32> {
+        let base = self
+            .estimated_bitrate
+            .or_else(|| (self.video_bitrate > 0).then_some(self.video_bitrate))?;
+        let ceiling = match &self.config.turn {
+            Some(turn) if self.relayed => turn.relay_bitrate_ceiling,
+            _ => u32::MAX,
+        };
+        Some(base.min(ceiling))
+    }
+
     fn request_video_pli(&mut self, mid: Mid) {
         let now = Instant::now();
+        let min_interval = adaptive_pli_interval(
+            self.rtt_ms,
+            self.last_keyframe_bytes,
+            self.effective_video_bitrate(),
+        );
         if self
             .last_pli
-            .is_some_and(|at| now.duration_since(at) < PLI_MIN_INTERVAL)
+            .is_some_and(|at| now.duration_since(at) < min_interval)
         {
             return;
         }
@@ -1566,7 +1598,10 @@ impl Driver {
             match writer.request_keyframe(None, KeyframeRequestKind::Pli) {
                 Ok(()) => {
                     self.last_pli = Some(now);
-                    debug!("requested video PLI after discontinuity");
+                    debug!(
+                        interval_ms = min_interval.as_millis() as u64,
+                        "requested video PLI after discontinuity"
+                    );
                 }
                 Err(error) => debug!("video PLI request failed: {error}"),
             }
@@ -2039,6 +2074,92 @@ where
     std::sync::Arc::new(f)
 }
 
+/// Computes the minimum spacing between receiver-initiated PLI requests:
+/// `max(2 * rtt + 50 ms, rtt + idr_tx_est + 40 ms)` clamped to `[150 ms, 300 ms]`.
+fn adaptive_pli_interval(
+    rtt_ms: Option<u32>,
+    last_keyframe_bytes: Option<usize>,
+    effective_bitrate_bps: Option<u32>,
+) -> Duration {
+    let Some(rtt) = rtt_ms else {
+        return PLI_MIN_INTERVAL_CEILING;
+    };
+    let rtt = u64::from(rtt);
+    let idr_bytes = last_keyframe_bytes.unwrap_or(DEFAULT_IDR_ESTIMATE_BYTES);
+    let idr_tx_est_ms = match effective_bitrate_bps {
+        Some(bps) if bps > 0 => (idr_bytes as u64).saturating_mul(8_000) / u64::from(bps),
+        _ => 0,
+    };
+    let by_rtt = rtt.saturating_mul(2).saturating_add(50);
+    let by_tx = rtt.saturating_add(idr_tx_est_ms).saturating_add(40);
+    let ms = by_rtt.max(by_tx).clamp(
+        PLI_MIN_INTERVAL_FLOOR.as_millis() as u64,
+        PLI_MIN_INTERVAL_CEILING.as_millis() as u64,
+    );
+    Duration::from_millis(ms)
+}
+
+/// Returns whether a keyframe access unit contains the parameter sets required
+/// for independent decoding (H.264: SPS + PPS + IDR; H.265: VPS + SPS + PPS + IRAP).
+fn keyframe_is_complete(data: &[u8], codec_extra: &CodecExtra, contiguous: bool) -> bool {
+    match codec_extra {
+        CodecExtra::H264(_) => {
+            let (mut sps, mut pps, mut idr) = (false, false, false);
+            for nalu in annex_b_nalus(data) {
+                match nalu[0] & 0x1F {
+                    7 => sps = true,
+                    8 => pps = true,
+                    5 => idr = true,
+                    _ => {}
+                }
+            }
+            sps && pps && idr
+        }
+        CodecExtra::H265(_) => {
+            let (mut vps, mut sps, mut pps, mut irap) = (false, false, false, false);
+            for nalu in annex_b_nalus(data) {
+                match (nalu[0] >> 1) & 0x3F {
+                    32 => vps = true,
+                    33 => sps = true,
+                    34 => pps = true,
+                    16..=21 => irap = true,
+                    _ => {}
+                }
+            }
+            vps && sps && pps && irap
+        }
+        _ => contiguous,
+    }
+}
+
+/// Iterates over NAL unit payloads (starting at the NAL header byte) in an
+/// Annex-B bitstream with 3-byte (`00 00 01`) or 4-byte (`00 00 00 01`) start codes.
+fn annex_b_nalus(data: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let mut positions = Vec::new();
+    let mut i = 0;
+    while i + 3 <= data.len() {
+        if data[i] == 0 && data[i + 1] == 0 {
+            if data[i + 2] == 1 {
+                positions.push((i, i + 3));
+                i += 3;
+                continue;
+            }
+            if i + 4 <= data.len() && data[i + 2] == 0 && data[i + 3] == 1 {
+                positions.push((i, i + 4));
+                i += 4;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    let len = data.len();
+    (0..positions.len()).filter_map(move |idx| {
+        let start = positions[idx].1;
+        let end = positions.get(idx + 1).map(|p| p.0).unwrap_or(len);
+        (start < end).then_some(&data[start..end])
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2148,6 +2269,61 @@ mod tests {
         assert_eq!(
             match_local_host(Some(tunnel), peer, 51568, &[]),
             Some(tunnel)
+        );
+    }
+
+    #[test]
+    fn keyframe_completeness_rejects_missing_parameter_sets() {
+        use str0m::format::{H264CodecExtra, H265CodecExtra};
+
+        let h264_extra = CodecExtra::H264(H264CodecExtra { is_keyframe: true });
+        let h264_complete = [
+            0, 0, 0, 1, 0x67, 0x42, 0x00, 0x1e, // SPS
+            0, 0, 0, 1, 0x68, 0xce, 0x3c, 0x80, // PPS
+            0, 0, 0, 1, 0x65, 0x88, 0x84, // IDR
+        ];
+        assert!(keyframe_is_complete(&h264_complete, &h264_extra, false));
+
+        // Truncated keyframe that lost SPS/PPS must be intercepted.
+        let h264_idr_only = [0, 0, 0, 1, 0x65, 0x88, 0x84];
+        assert!(!keyframe_is_complete(&h264_idr_only, &h264_extra, false));
+        assert!(!keyframe_is_complete(&h264_idr_only, &h264_extra, true));
+
+        let h265_extra = CodecExtra::H265(H265CodecExtra { is_keyframe: true });
+        let h265_complete = [
+            0, 0, 0, 1, 0x40, 0x01, // VPS (type 32)
+            0, 0, 1, 0x42, 0x01, // SPS (type 33)
+            0, 0, 1, 0x44, 0x01, // PPS (type 34)
+            0, 0, 0, 1, 0x26, 0x01, // IDR_W_RADL (type 19)
+        ];
+        assert!(keyframe_is_complete(&h265_complete, &h265_extra, false));
+
+        // Missing VPS/SPS/PPS must be intercepted.
+        let h265_irap_only = [0, 0, 0, 1, 0x26, 0x01];
+        assert!(!keyframe_is_complete(&h265_irap_only, &h265_extra, false));
+    }
+
+    #[test]
+    fn adaptive_pli_interval_tracks_rtt_and_idr_transmit_time() {
+        // Unknown RTT falls back to conservative upper bound.
+        assert_eq!(
+            adaptive_pli_interval(None, Some(64 * 1024), Some(8_000_000)),
+            Duration::from_millis(300)
+        );
+        // Low-RTT LAN clamps to the 150 ms floor.
+        assert_eq!(
+            adaptive_pli_interval(Some(5), Some(64 * 1024), Some(8_000_000)),
+            Duration::from_millis(150)
+        );
+        // Moderate RTT scales via 2*rtt + 50 ms.
+        assert_eq!(
+            adaptive_pli_interval(Some(80), Some(32 * 1024), Some(8_000_000)),
+            Duration::from_millis(210)
+        );
+        // Low-bitrate path scales via rtt + idr_tx_est + 40 ms and clamps to 300 ms.
+        assert_eq!(
+            adaptive_pli_interval(Some(40), Some(64 * 1024), Some(2_000_000)),
+            Duration::from_millis(300)
         );
     }
 }

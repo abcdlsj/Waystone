@@ -27,18 +27,21 @@ export class AnnexBDecoder {
   private videoHeight = 0;
   private onMetrics?: (metrics: RenderMetrics) => void;
   private onError?: (message: string) => void;
+  private onRequestKeyframe?: () => void;
 
   constructor(
     canvas: HTMLCanvasElement,
     codec: "h264" | "h265",
     onMetrics?: (metrics: RenderMetrics) => void,
     onError?: (message: string) => void,
+    onRequestKeyframe?: () => void,
   ) {
     this.canvas = canvas;
     this.ctx = canvas.getContext("2d", { alpha: false });
     this.codec = codec;
     this.onMetrics = onMetrics;
     this.onError = onError;
+    this.onRequestKeyframe = onRequestKeyframe;
   }
 
   pushPacket(raw: ArrayBuffer | Uint8Array): void {
@@ -70,9 +73,22 @@ export class AnnexBDecoder {
       });
       this.decoder.decode(chunk);
     } catch (err) {
-      this.awaitingKey = true;
-      this.onError?.(`Decode error: ${String(err)}`);
+      this.resetDecoderForRecovery(`Decode error: ${String(err)}`);
     }
+  }
+
+  private resetDecoderForRecovery(message: string): void {
+    this.awaitingKey = true;
+    this.configured = false;
+    const failed = this.decoder;
+    this.decoder = null;
+    try {
+      failed?.close();
+    } catch {
+      // Decoder may already be in the closed state after a WebCodecs error.
+    }
+    this.onError?.(message);
+    this.onRequestKeyframe?.();
   }
 
   private ensureDecoder(): boolean {
@@ -84,8 +100,7 @@ export class AnnexBDecoder {
       this.decoder = new VideoDecoder({
         output: (frame) => this.renderFrame(frame),
         error: (err) => {
-          this.awaitingKey = true;
-          this.onError?.(`Decoder error: ${err.message}`);
+          this.resetDecoderForRecovery(`Decoder error: ${err.message}`);
         },
       });
       const codecString =
