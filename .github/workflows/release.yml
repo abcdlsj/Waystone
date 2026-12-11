@@ -1,8 +1,16 @@
 name: Release
 
-# Builds the Windows host installer, the Windows desktop controller and the
-# macOS desktop app for a tag and attaches them to that tag's GitHub Release. Runs on `push: tags: v*` and on demand, so existing
-# tags can be backfilled with assets without re-tagging.
+# Builds the Windows host installer, the Windows/macOS desktop controllers, and
+# the Android controller APK for a tag and attaches them (plus SHA256SUMS.txt)
+# to that tag's GitHub Release.
+#
+# iOS (`client-ios`) is intentionally excluded from CI release artifacts because
+# exporting a sideloadable `.ipa` requires an Apple Developer Distribution
+# certificate and provisioning profile; iOS builds install locally via Xcode
+# while the `version` job below still enforces `Info.plist` version parity.
+#
+# Runs on `push: tags: v*` and on demand, so existing tags can be backfilled
+# with assets without re-tagging.
 on:
   push:
     tags: ["v*"]
@@ -50,9 +58,8 @@ jobs:
           desktop=$(sed -n 's/^version = "\(.*\)"/\1/p' client-desktop/src-tauri/Cargo.toml | head -1)
           pkg=$(node -p "require('./client-desktop/package.json').version")
           conf=$(node -p "require('./client-desktop/src-tauri/tauri.conf.json').version")
-          # The mobile clients stay out of the release artifacts (they install via
-          # Xcode/Android Studio), but they still ship this release's hand-feel
-          # fixes, so their version must not drift from the tag either.
+          # iOS installs via Xcode (no Apple Distribution cert in CI), and Android
+          # builds below; both mobile clients must match the release tag too.
           ios=$(python3 -c "import plistlib; print(plistlib.load(open('client-ios/Waystone/Info.plist','rb'))['CFBundleShortVersionString'])")
           android=$(sed -n 's/.*versionName = "\(.*\)"/\1/p' client-android/app/build.gradle.kts | head -1)
           echo "tag=$tag base=$base workspace=$roots desktop=$desktop package.json=$pkg tauri.conf.json=$conf ios=$ios android=$android"
@@ -219,6 +226,10 @@ jobs:
         working-directory: client-desktop
         run: pnpm install --frozen-lockfile
 
+      - name: Typecheck frontend
+        working-directory: client-desktop
+        run: pnpm exec tsc --noEmit
+
       - name: Build Waystone.app and dmg
         working-directory: client-desktop
         env:
@@ -287,6 +298,10 @@ jobs:
         working-directory: client-desktop
         run: pnpm install --frozen-lockfile
 
+      - name: Typecheck frontend
+        working-directory: client-desktop
+        run: pnpm exec tsc --noEmit
+
       - name: Build Waystone Desktop and NSIS installer
         working-directory: client-desktop
         run: pnpm exec tauri build --bundles nsis
@@ -318,15 +333,122 @@ jobs:
           path: dist/*.exe
           if-no-files-found: error
 
+  # Builds the Android controller APK (`arm64-v8a`) with the release Rust
+  # WebRTC JNI library (`libwaystone_rtc.so`). Uses the release keystore when
+  # `ANDROID_KEYSTORE_BASE64` is configured; otherwise signs the release APK
+  # with a CI debug keystore (paralleling ad-hoc macOS signing) so it remains
+  # directly sideloadable on Android devices.
+  android-apk:
+    needs: [version, gates]
+    if: always() && needs.version.result == 'success' && (needs.gates.result == 'success' || needs.gates.result == 'skipped')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.11.1
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build waystone-rtc Android JNI library (arm64-v8a)
+        run: ./client-android/scripts/build-rust.sh release arm64-v8a
+
+      - name: Run Android unit tests and assemble release APK
+        working-directory: client-android
+        run: gradle :app:testDebugUnitTest :app:assembleRelease
+
+      - name: Sign and stage Android APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          mkdir -p dist
+          unsigned="client-android/app/build/outputs/apk/release/app-release-unsigned.apk"
+          if [ ! -f "$unsigned" ]; then
+            echo "::error::Android release APK not produced at $unsigned"
+            ls -R client-android/app/build/outputs/apk || true
+            exit 1
+          fi
+
+          build_tools="$(ls -d "${ANDROID_HOME}/build-tools"/* | sort -V | tail -n 1)"
+          aligned="dist/waystone-aligned.apk"
+          out="dist/Waystone-${version}-android-arm64.apk"
+          "${build_tools}/zipalign" -f -p 4 "$unsigned" "$aligned"
+
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            keystore="$(mktemp /tmp/waystone-release.XXXXXX.jks)"
+            trap 'rm -f "$keystore"' EXIT
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$keystore"
+            "${build_tools}/apksigner" sign \
+              --ks "$keystore" \
+              --ks-pass "env:ANDROID_KEYSTORE_PASSWORD" \
+              --ks-key-alias "$ANDROID_KEY_ALIAS" \
+              --key-pass "env:ANDROID_KEY_PASSWORD" \
+              --out "$out" \
+              "$aligned"
+            echo "signed $out with release keystore"
+          else
+            keystore="$HOME/.android/debug.keystore"
+            mkdir -p "$(dirname "$keystore")"
+            if [ ! -f "$keystore" ]; then
+              keytool -genkeypair -v -keystore "$keystore" -storepass android \
+                -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
+                -validity 10000 -dname "CN=Waystone CI,O=Waystone,C=US"
+            fi
+            "${build_tools}/apksigner" sign \
+              --ks "$keystore" \
+              --ks-pass pass:android \
+              --ks-key-alias androiddebugkey \
+              --key-pass pass:android \
+              --out "$out" \
+              "$aligned"
+            echo "::notice::ANDROID_KEYSTORE_BASE64 not set; signed $out with CI debug keystore (ad-hoc sideload)"
+          fi
+
+          rm -f "$aligned" "${out}.idsig"
+          "${build_tools}/apksigner" verify --verbose "$out"
+          ls -l dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: waystone-android-${{ env.TAG }}
+          path: dist/*.apk
+          if-no-files-found: error
+
   publish:
-    needs: [version, gates, windows-installer, windows-desktop, macos-app]
-    if: always() && needs.windows-installer.result == 'success' && needs.windows-desktop.result == 'success' && needs.macos-app.result == 'success'
+    needs: [version, gates, windows-installer, windows-desktop, macos-app, android-apk]
+    if: always() && needs.windows-installer.result == 'success' && needs.windows-desktop.result == 'success' && needs.macos-app.result == 'success' && needs.android-apk.result == 'success'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          (
+            cd dist
+            LC_ALL=C sha256sum Waystone-Setup-*.exe Waystone-Desktop-*-setup.exe waystone-host-*.exe Waystone-*-aarch64.dmg Waystone-*-android-arm64.apk > SHA256SUMS.txt
+          )
+          cat dist/SHA256SUMS.txt
 
       # `files` updates an existing release's assets in place, which is what the
       # workflow_dispatch path needs for backfilling older tags. Notes and body are
@@ -348,6 +470,8 @@ jobs:
             dist/Waystone-Desktop-*-setup.exe
             dist/waystone-host-*.exe
             dist/Waystone-*-aarch64.dmg
+            dist/Waystone-*-android-arm64.apk
+            dist/SHA256SUMS.txt
           fail_on_unmatched_files: true
           draft: false
           prerelease: ${{ contains(env.TAG, '-') }}
