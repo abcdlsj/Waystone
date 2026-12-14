@@ -3,6 +3,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   Activity,
+  ChevronDown,
+  ChevronUp,
   Crosshair,
   Lock,
   Maximize2,
@@ -35,6 +37,7 @@ interface Props {
 }
 
 const MOVE_INTERVAL_MS = 4;
+const FPS_TIERS = [30, 45, 60, 90, 120] as const;
 
 interface ResPreset {
   label: string;
@@ -43,9 +46,9 @@ interface ResPreset {
 }
 
 const RES_PRESETS: ResPreset[] = [
+  { label: "720p", width: 1280, height: 720 },
   { label: "1080p", width: 1920, height: 1080 },
   { label: "1440p", width: 2560, height: 1440 },
-  { label: "720p", width: 1280, height: 720 },
   { label: "4K", width: 3840, height: 2160 },
 ];
 
@@ -98,18 +101,17 @@ export const StreamStage: React.FC<Props> = ({
     droppedFrames: 0,
   });
   const [decoderError, setDecoderError] = useState<string | null>(null);
-  const [hudVisible, setHudVisible] = useState(true);
+  const [hudExpanded, setHudExpanded] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [audioOn, setAudioOn] = useState(true);
   const [fpsCap, setFpsCap] = useState<number>(60);
-  const [resIdx, setResIdx] = useState<number>(0);
+  const [resIdx, setResIdx] = useState<number>(1);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [pointerLocked, setPointerLocked] = useState(false);
   const [hideLocalCursor, setHideLocalCursor] = useState(false);
   const [showStats, setShowStats] = useState(false);
   const [lockToast, setLockToast] = useState(false);
 
-  const hudTimer = useRef<number | null>(null);
   const toastTimer = useRef<number | null>(null);
   const lastMoveAt = useRef<number>(0);
   const pendingAbs = useRef<{ x: number; y: number } | null>(null);
@@ -180,7 +182,7 @@ export const StreamStage: React.FC<Props> = ({
       document.exitPointerLock?.();
     } else if (canvas.requestPointerLock) {
       setDrawerOpen(false);
-      setHudVisible(false);
+      setHudExpanded(false);
       try {
         const res = canvas.requestPointerLock() as unknown as Promise<void> | undefined;
         if (res && typeof res.catch === "function") {
@@ -208,6 +210,7 @@ export const StreamStage: React.FC<Props> = ({
       const locked = document.pointerLockElement === canvasRef.current;
       setPointerLocked(locked);
       if (locked) {
+        setHudExpanded(false);
         setLockToast(true);
         if (toastTimer.current) window.clearTimeout(toastTimer.current);
         toastTimer.current = window.setTimeout(() => setLockToast(false), 2400);
@@ -253,7 +256,7 @@ export const StreamStage: React.FC<Props> = ({
         }
         if (e.code === "KeyH") {
           e.preventDefault();
-          setHudVisible((v) => !v);
+          setHudExpanded((v) => !v);
           return;
         }
         if (e.code === "KeyF") {
@@ -307,16 +310,13 @@ export const StreamStage: React.FC<Props> = ({
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
     };
-  }, [drawerOpen, flushPendingMoves, onDisconnect, toggleFullscreen, togglePointerLock]);
-
-  function revealHud() {
-    if (pointerLocked) return;
-    setHudVisible(true);
-    if (hudTimer.current) window.clearTimeout(hudTimer.current);
-    hudTimer.current = window.setTimeout(() => {
-      if (!drawerOpen) setHudVisible(false);
-    }, 2800);
-  }
+  }, [
+    drawerOpen,
+    flushPendingMoves,
+    onDisconnect,
+    toggleFullscreen,
+    togglePointerLock,
+  ]);
 
   function handlePointerMove(e: React.PointerEvent<HTMLCanvasElement>) {
     const canvas = canvasRef.current;
@@ -360,7 +360,6 @@ export const StreamStage: React.FC<Props> = ({
       return;
     }
 
-    if (e.clientY < 54) revealHud();
     const pt = mapClientPointToNormalized(canvas, e.clientX, e.clientY);
     if (!pt) return;
     lastNorm.current = pt;
@@ -377,6 +376,9 @@ export const StreamStage: React.FC<Props> = ({
     down: boolean,
   ) {
     e.preventDefault();
+    if (down && hudExpanded) {
+      setHudExpanded(false);
+    }
     const btn = mapMouseButton(e.button);
     const canvas = canvasRef.current;
     if (btn === null || !canvas) return;
@@ -427,18 +429,14 @@ export const StreamStage: React.FC<Props> = ({
     invoke("send_mouse_wheel", { dx, dy }).catch(() => {});
   }
 
-  function cycleFps() {
-    const tiers = [120, 90, 60, 45, 30];
-    const idx = tiers.indexOf(fpsCap);
-    const next = tiers[(idx + 1) % tiers.length];
-    setFpsCap(next);
-    invoke("set_frame_rate", { fps: next }).catch(() => {});
+  function selectFps(fps: number) {
+    setFpsCap(fps);
+    invoke("set_frame_rate", { fps }).catch(() => {});
   }
 
-  function cycleResolution() {
-    const nextIdx = (resIdx + 1) % RES_PRESETS.length;
-    setResIdx(nextIdx);
-    const preset = RES_PRESETS[nextIdx];
+  function selectResolution(index: number) {
+    setResIdx(index);
+    const preset = RES_PRESETS[index];
     invoke("set_resolution", { width: preset.width, height: preset.height }).catch(
       () => {},
     );
@@ -452,12 +450,10 @@ export const StreamStage: React.FC<Props> = ({
 
   const cursorHidden = pointerLocked || hideLocalCursor;
   const activeRes = RES_PRESETS[resIdx];
+  const pathLabel = session.relayed ? "RELAY" : session.lan ? "LAN" : "P2P";
 
   return (
-    <div
-      className="stream-stage"
-      onMouseMove={(e) => e.clientY < 54 && revealHud()}
-    >
+    <div className="stream-stage">
       <canvas
         ref={canvasRef}
         className={`stream-canvas ${cursorHidden ? "is-cursor-hidden" : ""}`}
@@ -483,28 +479,33 @@ export const StreamStage: React.FC<Props> = ({
         </div>
       )}
 
+      {/* Moonlight-style compact 2-row telemetry overlay */}
       {showStats && (
         <div className="stream-telemetry mono">
-          <span className={session.relayed ? "telemetry-warn" : "telemetry-ok"}>
-            {session.relayed ? "RELAY" : session.lan ? "LAN" : "P2P"}
-            {session.rtt_ms !== null ? ` ${session.rtt_ms}ms` : ""}
-          </span>
-          <span className="telemetry-sep">·</span>
-          <span>
-            {metrics.videoWidth > 0
-              ? `${metrics.videoWidth}×${metrics.videoHeight}`
-              : activeRes.label}
-          </span>
-          <span className="telemetry-sep">·</span>
-          <span>{metrics.fps}fps</span>
-          <span className="telemetry-sep">·</span>
-          <span>{codec.toUpperCase()}</span>
-          <span className="telemetry-sep">·</span>
-          <span>Q:{metrics.decodeQueue}</span>
-          <span className="telemetry-sep">·</span>
-          <span>DROP:{metrics.droppedFrames}</span>
-          <span className="telemetry-sep">·</span>
-          <span>{pointerLocked ? "REL" : "ABS"}</span>
+          <div className="telemetry-row">
+            <span
+              className={`status-dot ${session.status === "connected" ? "online" : "busy"}`}
+            />
+            <span className={session.relayed ? "telemetry-warn" : "telemetry-ok"}>
+              {pathLabel}
+              {session.rtt_ms !== null ? ` ${session.rtt_ms}ms` : ""}
+            </span>
+            <span className="telemetry-sep">·</span>
+            <span>
+              {metrics.videoWidth > 0
+                ? `${metrics.videoWidth}×${metrics.videoHeight}@${metrics.fps}`
+                : `${activeRes.label}@${fpsCap}`}
+            </span>
+            <span className="telemetry-sep">·</span>
+            <span>{codec.toUpperCase()}</span>
+          </div>
+          <div className="telemetry-row telemetry-sub">
+            <span>Q:{metrics.decodeQueue}</span>
+            <span className="telemetry-sep">·</span>
+            <span>DROP:{metrics.droppedFrames}</span>
+            <span className="telemetry-sep">·</span>
+            <span>MOUSE:{pointerLocked ? "REL" : "ABS"}</span>
+          </div>
         </div>
       )}
 
@@ -515,140 +516,222 @@ export const StreamStage: React.FC<Props> = ({
         </div>
       )}
 
-      <div
-        className={`stream-hud ${
-          !pointerLocked && (hudVisible || drawerOpen) ? "is-visible" : ""
-        }`}
-        onMouseEnter={() => {
-          if (hudTimer.current) window.clearTimeout(hudTimer.current);
-          setHudVisible(true);
-        }}
-        onMouseLeave={revealHud}
-      >
-        <div className="hud-segment">
-          <span
-            className={`status-dot ${session.status === "connected" ? "online" : "busy"}`}
-          />
-          <span className="hud-peer">{session.peer_name}</span>
-          <span
-            className={`hud-pill ${session.relayed ? "is-relay" : "is-direct"}`}
+      {/* UU Remote / Parsec-style magnetic top-center handle pill + structured control dock */}
+      {!pointerLocked && (
+        <div className={`hud-anchor ${hudExpanded ? "is-open" : ""}`}>
+          <button
+            type="button"
+            className="hud-handle"
+            onClick={() => setHudExpanded((v) => !v)}
+            title="Toggle stream controls (Ctrl+Alt+Shift+H)"
           >
-            <Wifi size={11} />
-            {session.relayed ? "Relay" : session.lan ? "LAN" : "P2P"}
-            {session.rtt_ms !== null ? ` · ${session.rtt_ms}ms` : ""}
-          </span>
-          {metrics.fps > 0 && (
-            <span className="hud-stat mono">
-              {metrics.videoWidth}×{metrics.videoHeight} · {metrics.fps}fps
+            <span
+              className={`status-dot ${session.status === "connected" ? "online" : "busy"}`}
+            />
+            <span className="hud-handle-peer">{session.peer_name}</span>
+            <span
+              className={`hud-handle-metric mono ${session.relayed ? "is-relay" : "is-direct"}`}
+            >
+              {pathLabel}
+              {session.rtt_ms !== null ? ` ${session.rtt_ms}ms` : ""}
             </span>
+            {metrics.fps > 0 && (
+              <span className="hud-handle-fps mono">{metrics.fps}fps</span>
+            )}
+            {hudExpanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+          </button>
+
+          {hudExpanded && (
+            <div className="hud-popover">
+              {/* Header */}
+              <div className="hud-pop-head">
+                <div className="hud-pop-title">
+                  <span className="hud-peer">{session.peer_name}</span>
+                  <span
+                    className={`hud-pill ${session.relayed ? "is-relay" : "is-direct"}`}
+                  >
+                    <Wifi size={10} />
+                    {pathLabel}
+                    {session.rtt_ms !== null ? ` · ${session.rtt_ms}ms` : ""}
+                  </span>
+                </div>
+                <div className="hud-pop-end">
+                  <button
+                    type="button"
+                    className="hud-icon-btn"
+                    title="Lock remote screen & disconnect"
+                    onClick={() => onDisconnect(true)}
+                  >
+                    <Lock size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    className="hud-icon-btn danger"
+                    title="Disconnect (Ctrl+Alt+Shift+Q)"
+                    onClick={() => onDisconnect(false)}
+                  >
+                    <PhoneOff size={13} />
+                  </button>
+                </div>
+              </div>
+
+              {/* Zone 1: Video & Frame Rate */}
+              <div className="hud-section">
+                <div className="hud-section-row">
+                  <span className="hud-label">RESOLUTION</span>
+                  <span className="hud-meta mono">
+                    {metrics.videoWidth > 0
+                      ? `${metrics.videoWidth}×${metrics.videoHeight}`
+                      : activeRes.label}{" "}
+                    · {codec.toUpperCase()}
+                  </span>
+                </div>
+                <div className="hud-seg">
+                  {RES_PRESETS.map((preset, idx) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      className={resIdx === idx ? "is-active" : ""}
+                      onClick={() => selectResolution(idx)}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="hud-section-row hud-row-gap">
+                  <span className="hud-label">FRAME RATE</span>
+                  <span className="hud-meta mono">
+                    {metrics.fps > 0 ? `${metrics.fps} actual` : `${fpsCap} cap`}
+                  </span>
+                </div>
+                <div className="hud-seg">
+                  {FPS_TIERS.map((tier) => (
+                    <button
+                      key={tier}
+                      type="button"
+                      className={fpsCap === tier ? "is-active" : ""}
+                      onClick={() => selectFps(tier)}
+                    >
+                      {tier}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Zone 2: Input & Feel 2x2 tiles */}
+              <div className="hud-section">
+                <span className="hud-label">CONTROL &amp; FEEL</span>
+                <div className="hud-tile-grid">
+                  <button
+                    type="button"
+                    className={`hud-tile ${pointerLocked ? "is-active" : ""}`}
+                    onClick={togglePointerLock}
+                  >
+                    <Crosshair size={14} />
+                    <div className="hud-tile-text">
+                      <span className="hud-tile-name">Relative Mouse</span>
+                      <span className="hud-tile-sub">FPS / 3D Lock</span>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    className={`hud-tile ${hideLocalCursor ? "is-active" : ""}`}
+                    onClick={() => setHideLocalCursor((v) => !v)}
+                  >
+                    <MousePointer2 size={14} />
+                    <div className="hud-tile-text">
+                      <span className="hud-tile-name">Local Cursor</span>
+                      <span className="hud-tile-sub">
+                        {hideLocalCursor ? "Hidden" : "Visible"}
+                      </span>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    className={`hud-tile ${audioOn ? "is-active" : ""}`}
+                    onClick={toggleAudio}
+                  >
+                    {audioOn ? <Volume2 size={14} /> : <VolumeX size={14} />}
+                    <div className="hud-tile-text">
+                      <span className="hud-tile-name">Remote Audio</span>
+                      <span className="hud-tile-sub">
+                        {audioOn ? "Playing" : "Muted"}
+                      </span>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    className={`hud-tile ${showStats ? "is-active" : ""}`}
+                    onClick={() => setShowStats((v) => !v)}
+                  >
+                    <Activity size={14} />
+                    <div className="hud-tile-text">
+                      <span className="hud-tile-name">Perf Overlay</span>
+                      <span className="hud-tile-sub">
+                        {showStats ? "On" : "Off"}
+                      </span>
+                    </div>
+                  </button>
+                </div>
+              </div>
+
+              {/* Zone 3: Quick Actions */}
+              <div className="hud-quick-row">
+                <button
+                  type="button"
+                  className="hud-quick-btn"
+                  onClick={() => invoke("request_keyframe").catch(() => {})}
+                >
+                  <RefreshCw size={12} />
+                  <span>Keyframe</span>
+                </button>
+                <button
+                  type="button"
+                  className={`hud-quick-btn ${drawerOpen ? "is-active" : ""}`}
+                  onClick={() => setDrawerOpen((v) => !v)}
+                >
+                  <Network size={12} />
+                  <span>
+                    Forwards
+                    {session.forwards.length > 0
+                      ? ` (${session.forwards.length})`
+                      : ""}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="hud-quick-btn"
+                  onClick={toggleFullscreen}
+                >
+                  {isFullscreen ? (
+                    <Minimize2 size={12} />
+                  ) : (
+                    <Maximize2 size={12} />
+                  )}
+                  <span>{isFullscreen ? "Window" : "Fullscreen"}</span>
+                </button>
+              </div>
+
+              {/* Footer Shortcut Strip */}
+              <div className="hud-pop-foot">
+                <span>
+                  <kbd className="kbd-chip">⌃⌥⇧M</kbd> Lock
+                </span>
+                <span>
+                  <kbd className="kbd-chip">⌃⌥⇧S</kbd> Stats
+                </span>
+                <span>
+                  <kbd className="kbd-chip">⌃⌥⇧H</kbd> Menu
+                </span>
+                <span>
+                  <kbd className="kbd-chip">⌃⌥⇧Q</kbd> Exit
+                </span>
+              </div>
+            </div>
           )}
         </div>
-
-        <div className="hud-divider" />
-
-        <div className="hud-actions">
-          <button
-            type="button"
-            className="hud-btn mono"
-            title="Cycle target resolution"
-            onClick={cycleResolution}
-          >
-            {activeRes.label}
-          </button>
-          <button
-            type="button"
-            className="hud-btn mono"
-            title="Cycle frame rate cap"
-            onClick={cycleFps}
-          >
-            {fpsCap}fps
-          </button>
-          <button
-            type="button"
-            className={`hud-btn ${pointerLocked ? "is-active" : ""}`}
-            title="Relative mouse / Pointer lock (Ctrl+Alt+Shift+M)"
-            onClick={togglePointerLock}
-          >
-            <Crosshair size={13} />
-            {pointerLocked && <span className="hud-count mono">REL</span>}
-          </button>
-          <button
-            type="button"
-            className={`hud-btn ${hideLocalCursor ? "is-active" : ""}`}
-            title={
-              hideLocalCursor
-                ? "Show local cursor"
-                : "Hide local cursor (avoid double cursor)"
-            }
-            onClick={() => setHideLocalCursor((v) => !v)}
-          >
-            <MousePointer2 size={13} />
-          </button>
-          <button
-            type="button"
-            className={`hud-btn ${showStats ? "is-active" : ""}`}
-            title="Toggle performance telemetry (Ctrl+Alt+Shift+S)"
-            onClick={() => setShowStats((v) => !v)}
-          >
-            <Activity size={13} />
-          </button>
-          <button
-            type="button"
-            className="hud-btn"
-            title="Request keyframe"
-            onClick={() => invoke("request_keyframe").catch(() => {})}
-          >
-            <RefreshCw size={13} />
-          </button>
-          <button
-            type="button"
-            className="hud-btn"
-            title={audioOn ? "Mute remote audio" : "Unmute remote audio"}
-            onClick={toggleAudio}
-          >
-            {audioOn ? <Volume2 size={13} /> : <VolumeX size={13} />}
-          </button>
-          <button
-            type="button"
-            className={`hud-btn ${drawerOpen ? "is-active" : ""}`}
-            title="Port forwarding"
-            onClick={() => setDrawerOpen((v) => !v)}
-          >
-            <Network size={13} />
-            {session.forwards.length > 0 && (
-              <span className="hud-count mono">{session.forwards.length}</span>
-            )}
-          </button>
-          <button
-            type="button"
-            className="hud-btn"
-            title={
-              isFullscreen
-                ? "Exit fullscreen (Ctrl+Alt+Shift+F)"
-                : "Fullscreen (Ctrl+Alt+Shift+F)"
-            }
-            onClick={toggleFullscreen}
-          >
-            {isFullscreen ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
-          </button>
-          <button
-            type="button"
-            className="hud-btn"
-            title="Lock remote screen & disconnect"
-            onClick={() => onDisconnect(true)}
-          >
-            <Lock size={13} />
-          </button>
-          <button
-            type="button"
-            className="hud-btn danger"
-            title="Disconnect (Ctrl+Alt+Shift+Q)"
-            onClick={() => onDisconnect(false)}
-          >
-            <PhoneOff size={13} />
-          </button>
-        </div>
-      </div>
+      )}
 
       {drawerOpen && (
         <aside className="stream-drawer">
