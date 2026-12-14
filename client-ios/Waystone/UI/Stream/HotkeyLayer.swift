@@ -69,7 +69,7 @@ private struct CapsuleGroup: View {
     private var alignment: Alignment {
         switch group.anchor {
         case .leading: return .leading
-        case .trailing: return .trailing
+        case .trailing: return .bottomTrailing
         case .top: return .top
         case .bottomTrailing: return .bottomTrailing
         }
@@ -77,17 +77,18 @@ private struct CapsuleGroup: View {
 
     private var padding: EdgeInsets {
         switch group.anchor {
-        // Clear of the floating ball, which lives on the trailing edge.
-        case .trailing: return EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 54)
+        // Positioned in the lower-right thumb zone, clear of the floating ball.
+        case .trailing: return EdgeInsets(top: 0, leading: 0, bottom: 28, trailing: 54)
         case .leading: return EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 0)
         case .top: return EdgeInsets(top: 12, leading: 0, bottom: 0, trailing: 0)
-        case .bottomTrailing: return EdgeInsets(top: 0, leading: 0, bottom: 26, trailing: 50)
+        case .bottomTrailing: return EdgeInsets(top: 0, leading: 0, bottom: 24, trailing: 52)
         }
     }
 }
 
-/// Ergonomic right-hand thumb cluster: compact circular skill orbs (`1-4`)
-/// above a curved action row with an enlarged outer-bottom primary thumb pad.
+/// Ergonomic right-hand thumb cluster: unified 42 pt skill orbs (`1-4`) on an
+/// outer concentric arc above unified 54 pt action orbs (`地图`/`交互`/`跳跃`)
+/// sweeping naturally from the right thumb pivot.
 private struct ThumbArcCluster: View {
     let buttons: [HotkeyButton]
     @ObservedObject var input: InputController
@@ -101,44 +102,49 @@ private struct ThumbArcCluster: View {
         buttons.filter { $0.cap != nil }
     }
 
+    // Concentric ergonomic arc coordinates inside a 232×168 thumb canvas.
+    private static let skillPositions: [CGPoint] = [
+        CGPoint(x: 34, y: 46),
+        CGPoint(x: 86, y: 26),
+        CGPoint(x: 142, y: 24),
+        CGPoint(x: 196, y: 42),
+    ]
+
+    private static let actionPositions: [CGPoint] = [
+        CGPoint(x: 58, y: 108),
+        CGPoint(x: 126, y: 128),
+        CGPoint(x: 196, y: 136),
+    ]
+
     var body: some View {
-        VStack(alignment: .trailing, spacing: 12) {
-            if !skillButtons.isEmpty {
-                HStack(spacing: 9) {
-                    ForEach(Array(skillButtons.enumerated()), id: \.element.id) { idx, button in
-                        HotkeyCapsule(
-                            button: button,
-                            style: .skillOrb,
-                            input: input,
-                            overlayOpacity: overlayOpacity
-                        )
-                        .offset(y: arcOffset(index: idx, count: skillButtons.count))
-                    }
-                }
-                .padding(.trailing, 8)
+        ZStack {
+            ForEach(Array(skillButtons.enumerated()), id: \.element.id) { idx, button in
+                let pos = idx < Self.skillPositions.count
+                    ? Self.skillPositions[idx]
+                    : CGPoint(x: 34 + CGFloat(idx) * 52, y: 36)
+                HotkeyCapsule(
+                    button: button,
+                    style: .skillOrb,
+                    input: input,
+                    overlayOpacity: overlayOpacity
+                )
+                .position(pos)
             }
 
-            if !actionButtons.isEmpty {
-                HStack(alignment: .bottom, spacing: 11) {
-                    ForEach(actionButtons) { button in
-                        HotkeyCapsule(
-                            button: button,
-                            style: button.emphasis ? .primaryActionOrb : .actionOrb,
-                            input: input,
-                            overlayOpacity: overlayOpacity
-                        )
-                    }
-                }
+            ForEach(Array(actionButtons.enumerated()), id: \.element.id) { idx, button in
+                let pos = idx < Self.actionPositions.count
+                    ? Self.actionPositions[idx]
+                    : CGPoint(x: 58 + CGFloat(idx) * 68, y: 124)
+                HotkeyCapsule(
+                    button: button,
+                    style: .actionOrb,
+                    input: input,
+                    overlayOpacity: overlayOpacity
+                )
+                .position(pos)
             }
         }
-    }
-
-    /// Subtle downward curve on outer skill orbs so they follow natural thumb sweep.
-    private func arcOffset(index: Int, count: Int) -> CGFloat {
-        guard count >= 3 else { return 0 }
-        let normalized = Double(index) / Double(count - 1) // 0...1
-        let distFromCenter = abs(normalized - 0.5) * 2     // 0 at center, 1 at edges
-        return CGFloat(distFromCenter * distFromCenter * 5)
+        .frame(width: 232, height: 168)
     }
 }
 
@@ -228,28 +234,28 @@ private struct HotkeyCapsule: View {
             HStack(spacing: 8) {
                 if let symbol = button.symbol {
                     Image(systemName: symbol)
-                        .font(.system(size: button.emphasis ? 12 : 11, weight: .semibold))
+                        .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(
                             latched
                                 ? WaystoneTheme.amberInk
-                                : (button.emphasis ? Color.white : Color.white.opacity(0.75))
+                                : (button.emphasis ? Color.white : Color.white.opacity(0.78))
                         )
                         .frame(width: 14)
                 }
-                VStack(alignment: .leading, spacing: 1.5) {
+                VStack(alignment: .leading, spacing: 1) {
                     Text(button.title)
-                        .font(.system(size: button.emphasis ? 12.5 : 11.5, weight: .semibold))
+                        .font(.system(size: 12, weight: .semibold))
                         .lineLimit(1)
                     if let cap = button.cap {
                         Text(cap.uppercased())
-                            .font(.system(size: 9, weight: .medium, design: .monospaced))
+                            .font(.system(size: 8.5, weight: .medium, design: .monospaced))
                             .foregroundStyle(latched ? WaystoneTheme.amberInk.opacity(0.75) : Color.white.opacity(0.55))
                             .lineLimit(1)
                     }
                 }
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, button.emphasis ? 9 : 7)
+            .padding(.vertical, 8)
 
         case .skillOrb:
             Text(button.title)
@@ -316,21 +322,19 @@ private struct HotkeyCapsule: View {
 
     private var minWidth: CGFloat {
         switch style {
-        case .sidePill: return button.emphasis ? 98 : 88
+        case .sidePill: return 96
         case .topPill: return 88
-        case .skillOrb: return 40
-        case .actionOrb: return 56
-        case .primaryActionOrb: return 66
+        case .skillOrb: return 42
+        case .actionOrb, .primaryActionOrb: return 54
         }
     }
 
     private var minHeight: CGFloat {
         switch style {
-        case .sidePill: return button.emphasis ? 44 : 38
+        case .sidePill: return 42
         case .topPill: return 30
-        case .skillOrb: return 40
-        case .actionOrb: return 56
-        case .primaryActionOrb: return 66
+        case .skillOrb: return 42
+        case .actionOrb, .primaryActionOrb: return 54
         }
     }
 

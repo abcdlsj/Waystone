@@ -71,9 +71,9 @@ struct HotkeyPreset: Identifiable, Equatable {
             HotkeyGroup(
                 anchor: .trailing,
                 buttons: [
-                    HotkeyButton(title: "结束回合", cap: "Space", symbol: "arrow.turn.down.right", emphasis: true, action: .tap(.space)),
-                    HotkeyButton(title: "取消", cap: "右键", symbol: "arrow.uturn.backward", action: .click(.right)),
                     HotkeyButton(title: "菜单", cap: "Esc", symbol: "line.3.horizontal", action: .tap(.escape)),
+                    HotkeyButton(title: "取消", cap: "右键", symbol: "arrow.uturn.backward", action: .click(.right)),
+                    HotkeyButton(title: "结束回合", cap: "Space", symbol: "arrow.turn.down.right", emphasis: true, action: .tap(.space)),
                 ])
         ])
 
