@@ -168,4 +168,28 @@ extension View {
                     .strokeBorder(WaystoneTheme.borderStrong, lineWidth: 0.75)
             )
     }
+
+    /// Frosted obsidian HUD surface with a top specular rim for stream overlays.
+    func hudGlassPanel(cornerRadius: CGFloat = 14) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        return self
+            .background(
+                ZStack {
+                    shape.fill(.ultraThinMaterial)
+                    shape.fill(Color(white: 0.05).opacity(0.84))
+                }
+            )
+            .clipShape(shape)
+            .overlay(
+                shape.strokeBorder(
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.24), Color.white.opacity(0.08)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.75
+                )
+            )
+            .shadow(color: .black.opacity(0.55), radius: 22, y: 10)
+    }
 }

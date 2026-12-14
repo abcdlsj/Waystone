@@ -12,12 +12,16 @@ enum KeyAction: Equatable {
     case click(InputEvent.MouseButton)
 }
 
-/// One capsule button.
+/// One on-screen control button.
 struct HotkeyButton: Identifiable, Equatable {
     var id: String { title }
     var title: String
     /// Key cap shown next to the title, e.g. `Space`.
     var cap: String?
+    /// Optional SF Symbol name for quick peripheral recognition.
+    var symbol: String?
+    /// Highlights the primary thumb action in a cluster.
+    var emphasis: Bool = false
     var action: KeyAction
 }
 
@@ -62,23 +66,23 @@ struct HotkeyPreset: Identifiable, Equatable {
     var joystick: JoystickLayout?
 
     static let cards = HotkeyPreset(
-        id: "cards", name: "卡牌", symbol: "suit.spade",
+        id: "cards", name: "卡牌", symbol: "suit.spade.fill",
         groups: [
             HotkeyGroup(
                 anchor: .trailing,
                 buttons: [
-                    HotkeyButton(title: "结束回合", cap: "Space", action: .tap(.space)),
-                    HotkeyButton(title: "取消", cap: "右键", action: .click(.right)),
-                    HotkeyButton(title: "菜单", cap: "Esc", action: .tap(.escape)),
+                    HotkeyButton(title: "结束回合", cap: "Space", symbol: "arrow.turn.down.right", emphasis: true, action: .tap(.space)),
+                    HotkeyButton(title: "取消", cap: "右键", symbol: "arrow.uturn.backward", action: .click(.right)),
+                    HotkeyButton(title: "菜单", cap: "Esc", symbol: "line.3.horizontal", action: .tap(.escape)),
                 ])
         ])
 
     static let novel = HotkeyPreset(
-        id: "novel", name: "视觉小说", symbol: "book",
+        id: "novel", name: "视觉小说", symbol: "book.fill",
         groups: [
             HotkeyGroup(
                 anchor: .top,
-                buttons: [HotkeyButton(title: "快进", cap: "Ctrl", action: .toggle(.leftControl))])
+                buttons: [HotkeyButton(title: "快进", cap: "Ctrl", symbol: "forward.fill", action: .toggle(.leftControl))])
         ],
         edgeZones: [
             EdgeZone(side: .leading, width: 48, action: .tap(.enter)),
@@ -86,7 +90,7 @@ struct HotkeyPreset: Identifiable, Equatable {
         ])
 
     static let routine = HotkeyPreset(
-        id: "routine", name: "日常", symbol: "gamecontroller",
+        id: "routine", name: "日常", symbol: "gamecontroller.fill",
         groups: [
             HotkeyGroup(
                 anchor: .bottomTrailing,
@@ -95,9 +99,9 @@ struct HotkeyPreset: Identifiable, Equatable {
                     HotkeyButton(title: "2", action: .tap(KeyCode.digit(2)!)),
                     HotkeyButton(title: "3", action: .tap(KeyCode.digit(3)!)),
                     HotkeyButton(title: "4", action: .tap(KeyCode.digit(4)!)),
-                    HotkeyButton(title: "地图", cap: "M", action: .tap(KeyCode.letter("m")!)),
-                    HotkeyButton(title: "跳跃", cap: "Space", action: .tap(.space)),
-                    HotkeyButton(title: "交互", cap: "F", action: .tap(KeyCode.letter("f")!)),
+                    HotkeyButton(title: "地图", cap: "M", symbol: "map", action: .tap(KeyCode.letter("m")!)),
+                    HotkeyButton(title: "交互", cap: "F", symbol: "hand.tap", action: .tap(KeyCode.letter("f")!)),
+                    HotkeyButton(title: "跳跃", cap: "Space", symbol: "arrow.up", emphasis: true, action: .tap(.space)),
                 ])
         ],
         joystick: JoystickLayout(

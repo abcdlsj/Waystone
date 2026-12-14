@@ -29,7 +29,7 @@ struct FloatingBall: View {
     @State private var lastTouch = Date()
     @State private var pulse = false
 
-    static let size: CGFloat = 36
+    static let size: CGFloat = 38
 
     var body: some View {
         GeometryReader { proxy in
@@ -63,29 +63,41 @@ struct FloatingBall: View {
     }
 
     private var ball: some View {
-        Circle()
-            .fill(Color.black.opacity(0.88))
-            .overlay(Circle().strokeBorder(WaystoneTheme.borderStrong, lineWidth: 0.75))
-            .overlay(
-                Image(systemName: "line.3.horizontal")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(WaystoneTheme.textPrimary.opacity(0.92))
-            )
-            .overlay(alignment: .topTrailing) {
-                Circle()
-                    .fill(health.color)
-                    .frame(width: 8, height: 8)
-                    .overlay(Circle().strokeBorder(Color.black, lineWidth: 1.5))
-                    .opacity(health == .good || pulse ? 1 : 0.30)
-                    .animation(
-                        health == .good ? .default : .easeInOut(duration: 0.75).repeatForever(autoreverses: true),
-                        value: pulse)
-            }
-            .frame(width: Self.size, height: Self.size)
-            .opacity(tucked && drag == nil ? 0.30 : 0.94)
-            .contentShape(Circle().inset(by: -10))
-            .accessibilityLabel("串流菜单")
-            .accessibilityAddTraits(.isButton)
+        ZStack {
+            Circle()
+                .fill(.ultraThinMaterial)
+            Circle()
+                .fill(Color(white: 0.05).opacity(0.80))
+            Circle()
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.32), Color.white.opacity(0.10)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 0.75
+                )
+            Image(systemName: "slider.horizontal.3")
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(WaystoneTheme.textPrimary.opacity(0.94))
+        }
+        .overlay(alignment: .topTrailing) {
+            Circle()
+                .fill(health.color)
+                .frame(width: 8.5, height: 8.5)
+                .overlay(Circle().strokeBorder(Color(white: 0.05), lineWidth: 1.5))
+                .shadow(color: health.color.opacity(0.55), radius: 3)
+                .opacity(health == .good || pulse ? 1 : 0.30)
+                .animation(
+                    health == .good ? .default : .easeInOut(duration: 0.75).repeatForever(autoreverses: true),
+                    value: pulse)
+        }
+        .frame(width: Self.size, height: Self.size)
+        .shadow(color: .black.opacity(0.45), radius: 10, y: 4)
+        .opacity(tucked && drag == nil ? 0.34 : 0.96)
+        .contentShape(Circle().inset(by: -10))
+        .accessibilityLabel("串流菜单")
+        .accessibilityAddTraits(.isButton)
     }
 
     private func position(in area: CGSize) -> CGPoint {

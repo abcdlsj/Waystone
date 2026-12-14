@@ -61,11 +61,36 @@ final class StreamPreferences: ObservableObject {
         }
     }
 
+    enum OverlayOpacity: String, CaseIterable, Identifiable {
+        case low
+        case medium
+        case high
+
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .low: return "低"
+            case .medium: return "中"
+            case .high: return "高"
+            }
+        }
+
+        var alpha: Double {
+            switch self {
+            case .low: return 0.48
+            case .medium: return 0.76
+            case .high: return 0.96
+            }
+        }
+    }
+
     @Published var frameRate: FrameRate { didSet { save() } }
     @Published var resolution: Resolution { didSet { save() } }
     @Published var sound: Sound { didSet { save() } }
     @Published var touchMode: InputController.Mode { didSet { save() } }
     @Published var presetId: String { didSet { save() } }
+    @Published var overlayOpacity: OverlayOpacity { didSet { save() } }
+    @Published var showTelemetry: Bool { didSet { save() } }
     /// Keeps the device screen awake while Waystone is open in the foreground.
     @Published var preventSleep: Bool { didSet { save() } }
 
@@ -80,6 +105,8 @@ final class StreamPreferences: ObservableObject {
         sound = defaults.string(forKey: Keys.sound).flatMap(Sound.init) ?? .auto
         touchMode = defaults.string(forKey: Keys.touchMode).flatMap(InputController.Mode.init) ?? .direct
         presetId = defaults.string(forKey: Keys.preset) ?? HotkeyPreset.cards.id
+        overlayOpacity = defaults.string(forKey: Keys.overlayOpacity).flatMap(OverlayOpacity.init) ?? .medium
+        showTelemetry = defaults.object(forKey: Keys.showTelemetry) as? Bool ?? false
         preventSleep = defaults.object(forKey: Keys.preventSleep) as? Bool ?? true
     }
 
@@ -89,6 +116,8 @@ final class StreamPreferences: ObservableObject {
         defaults.set(sound.rawValue, forKey: Keys.sound)
         defaults.set(touchMode.rawValue, forKey: Keys.touchMode)
         defaults.set(presetId, forKey: Keys.preset)
+        defaults.set(overlayOpacity.rawValue, forKey: Keys.overlayOpacity)
+        defaults.set(showTelemetry, forKey: Keys.showTelemetry)
         defaults.set(preventSleep, forKey: Keys.preventSleep)
     }
 
@@ -98,6 +127,8 @@ final class StreamPreferences: ObservableObject {
         static let sound = "stream.sound"
         static let touchMode = "stream.touchMode"
         static let preset = "stream.preset"
+        static let overlayOpacity = "stream.overlayOpacity"
+        static let showTelemetry = "stream.showTelemetry"
         static let preventSleep = "app.preventSleep"
     }
 }

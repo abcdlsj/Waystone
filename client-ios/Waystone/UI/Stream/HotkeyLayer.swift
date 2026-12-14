@@ -1,22 +1,24 @@
 import SwiftUI
 
-/// Renders a `HotkeyPreset`: keycaps, edge zones and the virtual joystick.
+/// Renders a `HotkeyPreset`: glassmorphic keycaps, edge zones, and the virtual
+/// thumb joystick with user-adjustable overlay opacity.
 struct HotkeyLayer: View {
     let preset: HotkeyPreset
     @ObservedObject var input: InputController
+    var overlayOpacity: Double = 0.76
 
     var body: some View {
         ZStack {
             ForEach(preset.edgeZones) { zone in
-                EdgeZoneView(zone: zone, input: input)
+                EdgeZoneView(zone: zone, input: input, overlayOpacity: overlayOpacity)
             }
             ForEach(preset.groups) { group in
-                CapsuleGroup(group: group, input: input)
+                CapsuleGroup(group: group, input: input, overlayOpacity: overlayOpacity)
             }
             if let joystick = preset.joystick {
-                JoystickView(layout: joystick, input: input)
-                    .padding(.leading, 36)
-                    .padding(.bottom, 26)
+                JoystickView(layout: joystick, input: input, overlayOpacity: overlayOpacity)
+                    .padding(.leading, 34)
+                    .padding(.bottom, 28)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
             }
         }
@@ -26,6 +28,7 @@ struct HotkeyLayer: View {
 private struct CapsuleGroup: View {
     let group: HotkeyGroup
     @ObservedObject var input: InputController
+    let overlayOpacity: Double
 
     var body: some View {
         layout
@@ -37,19 +40,29 @@ private struct CapsuleGroup: View {
     private var layout: some View {
         switch group.anchor {
         case .leading, .trailing:
-            VStack(spacing: 8) {
+            VStack(alignment: group.anchor == .trailing ? .trailing : .leading, spacing: 10) {
                 ForEach(group.buttons) { button in
-                    HotkeyCapsule(button: button, style: .sideStack, input: input)
+                    HotkeyCapsule(
+                        button: button,
+                        style: .sidePill,
+                        input: input,
+                        overlayOpacity: overlayOpacity
+                    )
                 }
             }
         case .top:
             HStack(spacing: 8) {
                 ForEach(group.buttons) { button in
-                    HotkeyCapsule(button: button, style: .topPill, input: input)
+                    HotkeyCapsule(
+                        button: button,
+                        style: .topPill,
+                        input: input,
+                        overlayOpacity: overlayOpacity
+                    )
                 }
             }
         case .bottomTrailing:
-            ThumbCluster(buttons: group.buttons, input: input)
+            ThumbArcCluster(buttons: group.buttons, input: input, overlayOpacity: overlayOpacity)
         }
     }
 
@@ -66,50 +79,84 @@ private struct CapsuleGroup: View {
         switch group.anchor {
         // Clear of the floating ball, which lives on the trailing edge.
         case .trailing: return EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 54)
-        case .leading: return EdgeInsets(top: 0, leading: 14, bottom: 0, trailing: 0)
+        case .leading: return EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 0)
         case .top: return EdgeInsets(top: 12, leading: 0, bottom: 0, trailing: 0)
-        case .bottomTrailing: return EdgeInsets(top: 0, leading: 0, bottom: 20, trailing: 54)
+        case .bottomTrailing: return EdgeInsets(top: 0, leading: 0, bottom: 26, trailing: 50)
         }
     }
 }
 
-/// Buttons in reading order, in rows of four, each row against the trailing
-/// edge. A preset lists its secondary keys first so the last, possibly short
-/// row holds the main actions right under the thumb.
-private struct ThumbCluster: View {
-    static let perRow = 4
+/// Ergonomic right-hand thumb cluster: compact circular skill orbs (`1-4`)
+/// above a curved action row with an enlarged outer-bottom primary thumb pad.
+private struct ThumbArcCluster: View {
     let buttons: [HotkeyButton]
     @ObservedObject var input: InputController
+    let overlayOpacity: Double
+
+    private var skillButtons: [HotkeyButton] {
+        buttons.filter { $0.cap == nil }
+    }
+
+    private var actionButtons: [HotkeyButton] {
+        buttons.filter { $0.cap != nil }
+    }
 
     var body: some View {
-        VStack(alignment: .trailing, spacing: 7) {
-            ForEach(rows, id: \.self) { range in
-                HStack(spacing: 7) {
-                    ForEach(buttons[range]) { button in
-                        HotkeyCapsule(button: button, style: .thumbKey, input: input)
+        VStack(alignment: .trailing, spacing: 12) {
+            if !skillButtons.isEmpty {
+                HStack(spacing: 9) {
+                    ForEach(Array(skillButtons.enumerated()), id: \.element.id) { idx, button in
+                        HotkeyCapsule(
+                            button: button,
+                            style: .skillOrb,
+                            input: input,
+                            overlayOpacity: overlayOpacity
+                        )
+                        .offset(y: arcOffset(index: idx, count: skillButtons.count))
+                    }
+                }
+                .padding(.trailing, 8)
+            }
+
+            if !actionButtons.isEmpty {
+                HStack(alignment: .bottom, spacing: 11) {
+                    ForEach(actionButtons) { button in
+                        HotkeyCapsule(
+                            button: button,
+                            style: button.emphasis ? .primaryActionOrb : .actionOrb,
+                            input: input,
+                            overlayOpacity: overlayOpacity
+                        )
                     }
                 }
             }
         }
     }
 
-    /// Seven buttons give rows 0..<4 and 4..<7.
-    private var rows: [Range<Int>] {
-        stride(from: 0, to: buttons.count, by: Self.perRow).map { $0..<min($0 + Self.perRow, buttons.count) }
+    /// Subtle downward curve on outer skill orbs so they follow natural thumb sweep.
+    private func arcOffset(index: Int, count: Int) -> CGFloat {
+        guard count >= 3 else { return 0 }
+        let normalized = Double(index) / Double(count - 1) // 0...1
+        let distFromCenter = abs(normalized - 0.5) * 2     // 0 at center, 1 at edges
+        return CGFloat(distFromCenter * distFromCenter * 5)
     }
 }
 
-/// Flat translucent black keycap. Toggles highlight in solid amber while latched.
+/// Translucent glassmorphic on-screen control with specular rim and immediate
+/// press/latch feedback.
 private struct HotkeyCapsule: View {
     enum Style {
-        case sideStack
+        case sidePill
         case topPill
-        case thumbKey
+        case skillOrb
+        case actionOrb
+        case primaryActionOrb
     }
 
     let button: HotkeyButton
     let style: Style
     @ObservedObject var input: InputController
+    let overlayOpacity: Double
     @State private var pressed = false
 
     private var latched: Bool {
@@ -119,11 +166,17 @@ private struct HotkeyCapsule: View {
 
     var body: some View {
         labelContent
-            .foregroundStyle(latched ? WaystoneTheme.amberInk : WaystoneTheme.textPrimary)
+            .foregroundStyle(latched ? WaystoneTheme.amberInk : Color.white.opacity(0.95))
             .frame(minWidth: minWidth, minHeight: minHeight)
-            .background { backgroundShape }
-            .overlay { borderOverlay }
-            .opacity(pressed || latched ? 0.96 : 0.84)
+            .background { backgroundLayer }
+            .overlay { borderLayer }
+            .shadow(
+                color: latched ? WaystoneTheme.amber.opacity(0.35) : Color.black.opacity(0.35),
+                radius: latched ? 10 : 6,
+                y: 3
+            )
+            .scaleEffect(pressed ? 0.93 : 1.0)
+            .opacity(pressed || latched ? 1.0 : overlayOpacity)
             .contentShape(hitShape)
             .gesture(
                 DragGesture(minimumDistance: 0)
@@ -143,7 +196,7 @@ private struct HotkeyCapsule: View {
                     }
             )
             .animation(.easeOut(duration: 0.08), value: pressed)
-            .animation(.easeOut(duration: 0.12), value: latched)
+            .animation(.easeOut(duration: 0.14), value: latched)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(button.title)
             .accessibilityValue(latched ? "已按住" : "")
@@ -154,175 +207,316 @@ private struct HotkeyCapsule: View {
     private var labelContent: some View {
         switch style {
         case .topPill:
-            HStack(spacing: 7) {
+            HStack(spacing: 6) {
+                if let symbol = button.symbol {
+                    Image(systemName: symbol)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(latched ? WaystoneTheme.amberInk : Color.white.opacity(0.82))
+                }
                 Text(button.title)
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.system(size: 12, weight: .semibold))
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
                 if let cap = button.cap {
-                    Text(cap.uppercased())
-                        .font(.system(size: 9.5, weight: .medium, design: .monospaced))
-                        .foregroundStyle(latched ? WaystoneTheme.amberInk.opacity(0.75) : WaystoneTheme.textSecondary)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
+                    keycapTag(cap)
                 }
             }
-            .fixedSize(horizontal: true, vertical: false)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 5)
+            .padding(.horizontal, 13)
+            .padding(.vertical, 6)
 
-        case .sideStack:
-            VStack(spacing: 1.5) {
+        case .sidePill:
+            HStack(spacing: 8) {
+                if let symbol = button.symbol {
+                    Image(systemName: symbol)
+                        .font(.system(size: button.emphasis ? 12 : 11, weight: .semibold))
+                        .foregroundStyle(
+                            latched
+                                ? WaystoneTheme.amberInk
+                                : (button.emphasis ? Color.white : Color.white.opacity(0.75))
+                        )
+                        .frame(width: 14)
+                }
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text(button.title)
+                        .font(.system(size: button.emphasis ? 12.5 : 11.5, weight: .semibold))
+                        .lineLimit(1)
+                    if let cap = button.cap {
+                        Text(cap.uppercased())
+                            .font(.system(size: 9, weight: .medium, design: .monospaced))
+                            .foregroundStyle(latched ? WaystoneTheme.amberInk.opacity(0.75) : Color.white.opacity(0.55))
+                            .lineLimit(1)
+                    }
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, button.emphasis ? 9 : 7)
+
+        case .skillOrb:
+            Text(button.title)
+                .font(.system(size: 13.5, weight: .semibold, design: .monospaced))
+                .lineLimit(1)
+
+        case .actionOrb:
+            VStack(spacing: 1) {
+                if let symbol = button.symbol {
+                    Image(systemName: symbol)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color.white.opacity(0.92))
+                }
                 Text(button.title)
-                    .font(.system(size: 11.5, weight: .semibold))
+                    .font(.system(size: 9.5, weight: .semibold))
                     .lineLimit(1)
                 if let cap = button.cap {
                     Text(cap.uppercased())
-                        .font(.system(size: 9, weight: .medium, design: .monospaced))
-                        .foregroundStyle(latched ? WaystoneTheme.amberInk.opacity(0.75) : WaystoneTheme.textSecondary)
+                        .font(.system(size: 7.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(Color.white.opacity(0.54))
                         .lineLimit(1)
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
 
-        case .thumbKey:
-            if let cap = button.cap {
-                VStack(spacing: 1.5) {
-                    Text(button.title)
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .lineLimit(1)
+        case .primaryActionOrb:
+            VStack(spacing: 1.5) {
+                if let symbol = button.symbol {
+                    Image(systemName: symbol)
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(Color.white)
+                }
+                Text(button.title)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .lineLimit(1)
+                if let cap = button.cap {
                     Text(cap.uppercased())
-                        .font(.system(size: 9, weight: .medium, design: .monospaced))
-                        .foregroundStyle(latched ? WaystoneTheme.amberInk.opacity(0.75) : WaystoneTheme.textSecondary)
+                        .font(.system(size: 8, weight: .medium, design: .monospaced))
+                        .foregroundStyle(Color.white.opacity(0.60))
                         .lineLimit(1)
                 }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 6)
-            } else {
-                Text(button.title)
-                    .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
-                    .lineLimit(1)
             }
+        }
+    }
+
+    private func keycapTag(_ text: String) -> some View {
+        Text(text.uppercased())
+            .font(.system(size: 9, weight: .semibold, design: .monospaced))
+            .foregroundStyle(latched ? WaystoneTheme.amberInk.opacity(0.85) : Color.white.opacity(0.72))
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1.5)
+            .background(
+                Capsule()
+                    .fill(latched ? Color.black.opacity(0.14) : Color.white.opacity(0.10))
+            )
+            .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var isCircular: Bool {
+        switch style {
+        case .skillOrb, .actionOrb, .primaryActionOrb: return true
+        case .sidePill, .topPill: return false
         }
     }
 
     private var minWidth: CGFloat {
         switch style {
-        case .sideStack: return 74
-        case .topPill: return 80
-        case .thumbKey: return button.cap == nil ? 40 : 58
+        case .sidePill: return button.emphasis ? 98 : 88
+        case .topPill: return 88
+        case .skillOrb: return 40
+        case .actionOrb: return 56
+        case .primaryActionOrb: return 66
         }
     }
 
     private var minHeight: CGFloat {
         switch style {
-        case .sideStack: return 40
-        case .topPill: return 28
-        case .thumbKey: return button.cap == nil ? 34 : 40
+        case .sidePill: return button.emphasis ? 44 : 38
+        case .topPill: return 30
+        case .skillOrb: return 40
+        case .actionOrb: return 56
+        case .primaryActionOrb: return 66
         }
     }
 
-    private var cornerRadius: CGFloat { 6 }
-
-    private var hitShape: RoundedRectangle {
-        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+    private var hitShape: AnyShape {
+        if isCircular {
+            return AnyShape(Circle())
+        }
+        return AnyShape(Capsule())
     }
 
     @ViewBuilder
-    private var backgroundShape: some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        if latched {
-            shape.fill(WaystoneTheme.amber)
+    private var backgroundLayer: some View {
+        if isCircular {
+            ZStack {
+                if latched {
+                    Circle().fill(WaystoneTheme.amber)
+                } else {
+                    Circle().fill(.ultraThinMaterial)
+                    Circle().fill(
+                        pressed
+                            ? Color.white.opacity(0.24)
+                            : Color(white: button.emphasis ? 0.09 : 0.05).opacity(button.emphasis ? 0.72 : 0.62)
+                    )
+                }
+            }
         } else {
-            shape.fill(Color.black.opacity(pressed ? 0.92 : 0.78))
+            ZStack {
+                if latched {
+                    Capsule().fill(WaystoneTheme.amber)
+                } else {
+                    Capsule().fill(.ultraThinMaterial)
+                    Capsule().fill(
+                        pressed
+                            ? Color.white.opacity(0.22)
+                            : Color(white: button.emphasis ? 0.09 : 0.05).opacity(button.emphasis ? 0.76 : 0.64)
+                    )
+                }
+            }
         }
     }
 
     @ViewBuilder
-    private var borderOverlay: some View {
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        if latched {
-            shape.strokeBorder(WaystoneTheme.amber, lineWidth: 0.75)
+    private var borderLayer: some View {
+        let rimGradient = LinearGradient(
+            colors: [
+                Color.white.opacity(pressed ? 0.70 : (button.emphasis ? 0.44 : 0.28)),
+                Color.white.opacity(pressed ? 0.28 : (button.emphasis ? 0.16 : 0.08)),
+            ],
+            startPoint: .top,
+            endPoint: .bottom
+        )
+        if isCircular {
+            Circle()
+                .strokeBorder(
+                    latched ? AnyShapeStyle(WaystoneTheme.amber) : AnyShapeStyle(rimGradient),
+                    lineWidth: button.emphasis || pressed ? 1.1 : 0.85
+                )
         } else {
-            shape.strokeBorder(Color.white.opacity(0.22), lineWidth: 0.75)
+            Capsule()
+                .strokeBorder(
+                    latched ? AnyShapeStyle(WaystoneTheme.amber) : AnyShapeStyle(rimGradient),
+                    lineWidth: button.emphasis || pressed ? 1.1 : 0.85
+                )
         }
     }
 }
 
-/// A nearly invisible strip that thumbs can hit without looking.
+/// Nearly invisible edge strip with a whisper-subtle vertical indicator bar so
+/// thumbs can locate the tap zone without obstructing artwork.
 private struct EdgeZoneView: View {
     let zone: EdgeZone
     @ObservedObject var input: InputController
+    let overlayOpacity: Double
     @State private var flash = false
 
     var body: some View {
-        LinearGradient(
-            colors: [
-                Color.white.opacity(flash ? 0.14 : 0.01),
-                .clear,
-            ],
-            startPoint: zone.side == .leading ? .leading : .trailing,
-            endPoint: zone.side == .leading ? .trailing : .leading)
-            .frame(width: zone.width)
-            .contentShape(Rectangle())
-            // Same touch handling as the capsules: fire on touch-down, which a
-            // SwiftUI tap on a near-transparent strip does not reliably do.
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { _ in
-                        guard !flash else { return }
-                        flash = true
-                        input.perform(zone.action, down: true)
-                    }
-                    .onEnded { _ in
-                        input.perform(zone.action, down: false)
-                        withAnimation(.easeOut(duration: 0.2)) { flash = false }
-                    }
-            )
-            .accessibilityElement()
-            .accessibilityLabel("下一句")
-            .accessibilityAddTraits(.isButton)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: zone.side == .leading ? .leading : .trailing)
-            // A thumb finds the physical edge, not the safe area's.
-            .ignoresSafeArea()
+        ZStack(alignment: zone.side == .leading ? .leading : .trailing) {
+            LinearGradient(
+                colors: [
+                    Color.white.opacity(flash ? 0.16 : 0.01),
+                    .clear,
+                ],
+                startPoint: zone.side == .leading ? .leading : .trailing,
+                endPoint: zone.side == .leading ? .trailing : .leading)
+
+            Capsule()
+                .fill(Color.white.opacity(flash ? 0.65 : 0.20 * overlayOpacity))
+                .frame(width: 3, height: 38)
+                .padding(zone.side == .leading ? .leading : .trailing, 6)
+        }
+        .frame(width: zone.width)
+        .contentShape(Rectangle())
+        // Fire on touch-down; a SwiftUI tap on a near-transparent strip is less responsive.
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { _ in
+                    guard !flash else { return }
+                    flash = true
+                    input.perform(zone.action, down: true)
+                }
+                .onEnded { _ in
+                    input.perform(zone.action, down: false)
+                    withAnimation(.easeOut(duration: 0.2)) { flash = false }
+                }
+        )
+        .accessibilityElement()
+        .accessibilityLabel("下一句")
+        .accessibilityAddTraits(.isButton)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: zone.side == .leading ? .leading : .trailing)
+        // A thumb finds the physical edge, not the safe area's.
+        .ignoresSafeArea()
     }
 }
 
-/// An on-screen stick that holds WASD-style keys in eight directions.
+/// Tactile frosted-glass virtual thumbstick that holds WASD-style keys in eight
+/// directions with live cardinal indicators.
 struct JoystickView: View {
     let layout: JoystickLayout
     @ObservedObject var input: InputController
+    var overlayOpacity: Double = 0.76
     @State private var knob: CGSize = .zero
     @State private var active = false
 
-    private let radius: CGFloat = 54
+    private let radius: CGFloat = 58
     private var allKeys: Set<KeyCode> { [layout.up, layout.left, layout.down, layout.right] }
 
     var body: some View {
         let activeKeys = keys(for: knob)
         ZStack {
+            // Outer frosted base
             Circle()
-                .fill(Color.black.opacity(active ? 0.72 : 0.58))
-                .overlay(Circle().strokeBorder(Color.white.opacity(0.22), lineWidth: 0.75))
+                .fill(.ultraThinMaterial)
+                .frame(width: radius * 2, height: radius * 2)
+            Circle()
+                .fill(Color(white: 0.04).opacity(active ? 0.66 : 0.50))
+                .frame(width: radius * 2, height: radius * 2)
+            Circle()
+                .strokeBorder(
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(active ? 0.36 : 0.22),
+                            Color.white.opacity(active ? 0.14 : 0.08),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
+                    lineWidth: 1
+                )
                 .frame(width: radius * 2, height: radius * 2)
 
+            // Inner deadzone guide ring
             Circle()
-                .strokeBorder(.white.opacity(active ? 0.14 : 0.08), lineWidth: 0.75)
-                .frame(width: radius * 0.88, height: radius * 0.88)
+                .strokeBorder(Color.white.opacity(active ? 0.16 : 0.09), lineWidth: 0.75)
+                .frame(width: radius * 0.84, height: radius * 0.84)
 
-            cardinalTick(engaged: activeKeys.contains(layout.up), offset: CGSize(width: 0, height: -(radius - 10)))
-            cardinalTick(engaged: activeKeys.contains(layout.down), offset: CGSize(width: 0, height: radius - 10))
-            cardinalTick(engaged: activeKeys.contains(layout.left), offset: CGSize(width: -(radius - 10), height: 0))
-            cardinalTick(engaged: activeKeys.contains(layout.right), offset: CGSize(width: radius - 10, height: 0))
+            // Cardinal WASD glyphs that illuminate when engaged
+            cardinalLabel("W", engaged: activeKeys.contains(layout.up), offset: CGSize(width: 0, height: -(radius - 13)))
+            cardinalLabel("S", engaged: activeKeys.contains(layout.down), offset: CGSize(width: 0, height: radius - 13))
+            cardinalLabel("A", engaged: activeKeys.contains(layout.left), offset: CGSize(width: -(radius - 13), height: 0))
+            cardinalLabel("D", engaged: activeKeys.contains(layout.right), offset: CGSize(width: radius - 13, height: 0))
 
-            Circle()
-                .fill(Color(white: active ? 0.86 : 0.60))
-                .overlay(Circle().strokeBorder(Color.black, lineWidth: 1))
-                .frame(width: 34, height: 34)
-                .offset(knob)
+            // Tactile concave-styled thumb nub
+            ZStack {
+                Circle()
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(active ? 0.92 : 0.72),
+                                Color.white.opacity(active ? 0.62 : 0.42),
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                Circle()
+                    .strokeBorder(Color.white.opacity(active ? 0.95 : 0.55), lineWidth: 1)
+                Circle()
+                    .fill(Color.black.opacity(active ? 0.18 : 0.25))
+                    .frame(width: 18, height: 18)
+            }
+            .frame(width: 40, height: 40)
+            .shadow(color: .black.opacity(0.45), radius: 6, y: 2)
+            .offset(knob)
         }
-        .contentShape(Circle().scale(1.4))
+        .opacity(active ? 0.98 : overlayOpacity)
+        .contentShape(Circle().scale(1.35))
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { value in
@@ -343,10 +537,11 @@ struct JoystickView: View {
         .accessibilityLabel("方向摇杆")
     }
 
-    private func cardinalTick(engaged: Bool, offset: CGSize) -> some View {
-        Circle()
-            .fill(engaged ? Color.white : .white.opacity(0.24))
-            .frame(width: engaged ? 5 : 3.5, height: engaged ? 5 : 3.5)
+    private func cardinalLabel(_ letter: String, engaged: Bool, offset: CGSize) -> some View {
+        Text(letter)
+            .font(.system(size: 9.5, weight: engaged ? .bold : .semibold, design: .monospaced))
+            .foregroundStyle(engaged ? Color.white : Color.white.opacity(0.28))
+            .shadow(color: engaged ? Color.white.opacity(0.65) : .clear, radius: 4)
             .offset(offset)
             .animation(.easeOut(duration: 0.08), value: engaged)
     }

@@ -36,7 +36,25 @@ private struct StreamContent: View {
                 .ignoresSafeArea()
 
             if session.stage != .connecting {
-                HotkeyLayer(preset: preferences.preset, input: input)
+                HotkeyLayer(
+                    preset: preferences.preset,
+                    input: input,
+                    overlayOpacity: preferences.overlayOpacity.alpha
+                )
+            }
+
+            if preferences.showTelemetry && session.stage != .connecting {
+                TelemetryOverlay(
+                    stage: session.stage,
+                    path: session.path,
+                    videoSize: input.geometry.videoSize,
+                    fps: session.liveFps > 0 ? session.liveFps : Int(preferences.frameRate.rawValue)
+                )
+                .padding(.top, 10)
+                .padding(.leading, 14)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .allowsHitTesting(false)
+                .transition(.opacity)
             }
 
             SoftKeyboard(visible: $keyboard, input: input)
@@ -62,7 +80,7 @@ private struct StreamContent: View {
             .ignoresSafeArea()
 
             if panelOpen {
-                Color.black.opacity(0.58)
+                Color.black.opacity(0.56)
                     .ignoresSafeArea()
                     .transition(.opacity)
                     .onTapGesture {
@@ -74,7 +92,7 @@ private struct StreamContent: View {
                     close: {
                         withAnimation(.easeOut(duration: 0.12)) { panelOpen = false }
                     })
-                    .transition(.opacity)
+                    .transition(.opacity.combined(with: .scale(scale: 0.97)))
             }
         }
         .statusBarHidden(true)
@@ -88,6 +106,48 @@ private struct StreamContent: View {
         case .connecting: return .degraded
         default: return session.path.relayed ? .degraded : .good
         }
+    }
+}
+
+/// Moonlight-style unobtrusive corner telemetry pill (`pointer-events: none`).
+struct TelemetryOverlay: View {
+    var stage: StreamSession.Stage
+    var path: StreamSession.Path
+    var videoSize: CGSize
+    var fps: Int
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Circle()
+                .fill(dotColor)
+                .frame(width: 5, height: 5)
+            Text(summaryText)
+                .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                .monospacedDigit()
+                .foregroundStyle(Color.white.opacity(0.90))
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 4.5)
+        .background(
+            Capsule()
+                .fill(Color.black.opacity(0.58))
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.15), lineWidth: 0.75))
+        )
+    }
+
+    private var dotColor: Color {
+        if case .stalled = stage { return WaystoneTheme.coral }
+        return path.relayed ? WaystoneTheme.amber : WaystoneTheme.emerald
+    }
+
+    private var summaryText: String {
+        let route = path.relayed ? "RELAY" : (path.lan ? "LAN" : "P2P")
+        let rttPart = path.rttMs.map { "\(route) \($0)ms" } ?? route
+        if videoSize.width > 0 && videoSize.height > 0 {
+            return "\(rttPart) · \(Int(videoSize.width))×\(Int(videoSize.height)) · \(fps)fps"
+        }
+        return "\(rttPart) · \(fps)fps"
     }
 }
 
@@ -161,7 +221,7 @@ private struct StallBanner: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
-        .consolePanel(cornerRadius: 6, opacity: 0.94)
+        .hudGlassPanel(cornerRadius: 999)
         .transition(.move(edge: .top).combined(with: .opacity))
     }
 }
