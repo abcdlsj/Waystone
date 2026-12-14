@@ -59,6 +59,7 @@ pub fn post(action: &Action) {
     ensure_input_desktop();
     match action {
         Action::Move { x, y, .. } => send(&[mouse(Some((*x, *y)), 0, MOUSEEVENTF_MOVE)]),
+        Action::MoveRel { dx, dy, .. } => send(&[mouse_rel(*dx, *dy)]),
         Action::Button {
             button, down, x, y, ..
         } => {
@@ -150,6 +151,24 @@ fn button_flags(button: u8, down: bool) -> (MOUSE_EVENT_FLAGS, u32) {
         (3, false) => (MOUSEEVENTF_XUP, XBUTTON1),
         (_, true) => (MOUSEEVENTF_XDOWN, XBUTTON2),
         (_, false) => (MOUSEEVENTF_XUP, XBUTTON2),
+    }
+}
+
+/// A relative mouse move, used in pointer-lock mode so 3D games receive true
+/// unbounded camera deltas without hitting screen edges.
+fn mouse_rel(dx: i32, dy: i32) -> INPUT {
+    INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                dx,
+                dy,
+                mouseData: 0,
+                dwFlags: MOUSEEVENTF_MOVE,
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
     }
 }
 

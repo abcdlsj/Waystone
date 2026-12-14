@@ -62,6 +62,14 @@ extern "C" {
 
     /// `held_button` is -1 for none, else the button whose drag this is.
     pub fn ws_inject_mouse_move(x: f64, y: f64, held_button: i32, modifiers: u8);
+    pub fn ws_inject_mouse_move_rel(
+        dx: i32,
+        dy: i32,
+        x: f64,
+        y: f64,
+        held_button: i32,
+        modifiers: u8,
+    );
     pub fn ws_inject_mouse_button(
         button: i32,
         down: bool,

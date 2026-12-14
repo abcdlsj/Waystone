@@ -48,6 +48,21 @@ public func ws_inject_mouse_move(_ x: Double, _ y: Double, _ heldButton: Int32, 
     event.post(tap: .cghidEventTap)
 }
 
+@_cdecl("ws_inject_mouse_move_rel")
+public func ws_inject_mouse_move_rel(
+    _ dx: Int32, _ dy: Int32, _ x: Double, _ y: Double, _ heldButton: Int32, _ modifiers: UInt8
+) {
+    let point = CGPoint(x: x, y: y)
+    let type: CGEventType = heldButton < 0 ? .mouseMoved : mouseTypes(heldButton).drag
+    let button = heldButton < 0 ? CGMouseButton.left : mouseButton(heldButton)
+    guard let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: button)
+    else { return }
+    event.setIntegerValueField(.mouseEventDeltaX, value: Int64(dx))
+    event.setIntegerValueField(.mouseEventDeltaY, value: Int64(dy))
+    event.flags = flags(modifiers)
+    event.post(tap: .cghidEventTap)
+}
+
 @_cdecl("ws_inject_mouse_button")
 public func ws_inject_mouse_button(
     _ button: Int32, _ down: Bool, _ x: Double, _ y: Double, _ clicks: Int32, _ modifiers: UInt8

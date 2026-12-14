@@ -29,6 +29,7 @@ mod opcode {
     pub const TEXT: u8 = 0x05;
     pub const RELEASE_ALL: u8 = 0x06;
     pub const PAD: u8 = 0x07;
+    pub const MOUSE_MOVE_REL: u8 = 0x08;
 }
 
 /// One of the classic three mouse buttons plus the two extended ones.
@@ -134,6 +135,12 @@ pub enum InputEvent {
         x: u16,
         y: u16,
     },
+    /// Relative cursor delta in host display points / raw counts, used in
+    /// pointer-lock mode for 3D games and low-latency camera control.
+    MouseMoveRel {
+        dx: i16,
+        dy: i16,
+    },
     /// Button edge with the position snapshot taken at press/release time so the
     /// click cannot land somewhere else if a move is still in flight.
     MouseButton {
@@ -199,7 +206,10 @@ impl std::error::Error for InputError {}
 impl InputEvent {
     /// True when the event must travel on the reliable channel.
     pub fn is_reliable(&self) -> bool {
-        !matches!(self, InputEvent::MouseMove { .. } | InputEvent::Pad(_))
+        !matches!(
+            self,
+            InputEvent::MouseMove { .. } | InputEvent::MouseMoveRel { .. } | InputEvent::Pad(_)
+        )
     }
 
     /// Serializes the event into `out`. Returns the number of bytes written.
@@ -210,6 +220,11 @@ impl InputEvent {
                 out.push(opcode::MOUSE_MOVE);
                 out.extend_from_slice(&x.to_be_bytes());
                 out.extend_from_slice(&y.to_be_bytes());
+            }
+            InputEvent::MouseMoveRel { dx, dy } => {
+                out.push(opcode::MOUSE_MOVE_REL);
+                out.extend_from_slice(&dx.to_be_bytes());
+                out.extend_from_slice(&dy.to_be_bytes());
             }
             InputEvent::MouseButton { button, down, x, y } => {
                 out.push(opcode::MOUSE_BUTTON);
@@ -282,6 +297,13 @@ impl InputEvent {
                     y: u16::from_be_bytes([rest[2], rest[3]]),
                 })
             }
+            opcode::MOUSE_MOVE_REL => {
+                need(4)?;
+                Ok(InputEvent::MouseMoveRel {
+                    dx: i16::from_be_bytes([rest[0], rest[1]]),
+                    dy: i16::from_be_bytes([rest[2], rest[3]]),
+                })
+            }
             opcode::MOUSE_BUTTON => {
                 need(6)?;
                 let button =
@@ -343,6 +365,7 @@ mod tests {
             x: 1234,
             y: AXIS_MAX,
         });
+        roundtrip(InputEvent::MouseMoveRel { dx: -42, dy: 128 });
         roundtrip(InputEvent::MouseButton {
             button: MouseButton::Right,
             down: true,
@@ -369,6 +392,7 @@ mod tests {
     #[test]
     fn reliable_classification() {
         assert!(!InputEvent::MouseMove { x: 0, y: 0 }.is_reliable());
+        assert!(!InputEvent::MouseMoveRel { dx: 1, dy: -1 }.is_reliable());
         assert!(InputEvent::MouseButton {
             button: MouseButton::Left,
             down: true,

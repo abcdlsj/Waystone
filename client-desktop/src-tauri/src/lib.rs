@@ -168,6 +168,22 @@ fn send_mouse_move(state: State<'_, ControllerHandle>, x: f64, y: f64) {
 }
 
 #[tauri::command]
+fn send_mouse_move_rel(state: State<'_, ControllerHandle>, dx: i16, dy: i16) {
+    if dx == 0 && dy == 0 {
+        return;
+    }
+    push_input(&state, false, InputEvent::MouseMoveRel { dx, dy });
+}
+
+#[tauri::command]
+fn send_text(state: State<'_, ControllerHandle>, text: String) {
+    if text.is_empty() {
+        return;
+    }
+    push_input(&state, true, InputEvent::Text(text));
+}
+
+#[tauri::command]
 fn send_mouse_button(state: State<'_, ControllerHandle>, button: u8, down: bool, x: f64, y: f64) {
     let Some(button) = MouseButton::from_u8(button) else {
         return;
@@ -241,9 +257,11 @@ pub fn run() {
             remove_port_forward,
             save_forward_rules,
             send_mouse_move,
+            send_mouse_move_rel,
             send_mouse_button,
             send_mouse_wheel,
             send_key,
+            send_text,
             release_all_input,
         ])
         .run(tauri::generate_context!())

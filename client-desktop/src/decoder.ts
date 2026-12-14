@@ -11,7 +11,12 @@ export interface RenderMetrics {
   videoWidth: number;
   videoHeight: number;
   fps: number;
+  decodeQueue: number;
+  droppedFrames: number;
 }
+
+const MAX_DECODE_QUEUE = 2;
+const KEYFRAME_DROP_THRESHOLD = 6;
 
 export class AnnexBDecoder {
   private canvas: HTMLCanvasElement;
@@ -25,6 +30,8 @@ export class AnnexBDecoder {
   private currentFps = 0;
   private videoWidth = 0;
   private videoHeight = 0;
+  private droppedFrames = 0;
+  private consecutiveDrops = 0;
   private onMetrics?: (metrics: RenderMetrics) => void;
   private onError?: (message: string) => void;
   private onRequestKeyframe?: () => void;
@@ -37,7 +44,7 @@ export class AnnexBDecoder {
     onRequestKeyframe?: () => void,
   ) {
     this.canvas = canvas;
-    this.ctx = canvas.getContext("2d", { alpha: false });
+    this.ctx = canvas.getContext("2d", { alpha: false, desynchronized: true });
     this.codec = codec;
     this.onMetrics = onMetrics;
     this.onError = onError;
@@ -63,6 +70,23 @@ export class AnnexBDecoder {
       if (!this.ensureDecoder()) return;
     }
     if (!this.decoder || this.decoder.state !== "configured") return;
+
+    // Backpressure latency guard: if WebCodecs falls behind, drop stale delta
+    // frames rather than letting decodeQueueSize grow into rubber-band lag.
+    if (!keyframe && this.decoder.decodeQueueSize > MAX_DECODE_QUEUE) {
+      this.droppedFrames += 1;
+      this.consecutiveDrops += 1;
+      if (this.consecutiveDrops >= KEYFRAME_DROP_THRESHOLD) {
+        this.awaitingKey = true;
+        this.consecutiveDrops = 0;
+        this.onRequestKeyframe?.();
+      }
+      return;
+    }
+
+    if (keyframe) {
+      this.consecutiveDrops = 0;
+    }
 
     this.awaitingKey = false;
     try {
@@ -142,7 +166,7 @@ export class AnnexBDecoder {
     this.frameCount += 1;
     const now = performance.now();
     const dt = now - this.lastFpsAt;
-    if (dt >= 1000) {
+    if (dt >= 500) {
       this.currentFps = Math.round((this.frameCount * 1000) / dt);
       this.frameCount = 0;
       this.lastFpsAt = now;
@@ -150,6 +174,8 @@ export class AnnexBDecoder {
         videoWidth: this.videoWidth,
         videoHeight: this.videoHeight,
         fps: this.currentFps,
+        decodeQueue: this.decoder?.decodeQueueSize ?? 0,
+        droppedFrames: this.droppedFrames,
       });
     }
   }

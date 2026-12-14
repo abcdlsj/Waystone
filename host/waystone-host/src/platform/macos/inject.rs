@@ -14,6 +14,14 @@ pub fn post(action: &Action) {
                 held,
                 modifiers,
             } => ws_inject_mouse_move(*x, *y, held.map_or(-1, i32::from), *modifiers),
+            Action::MoveRel {
+                dx,
+                dy,
+                x,
+                y,
+                held,
+                modifiers,
+            } => ws_inject_mouse_move_rel(*dx, *dy, *x, *y, held.map_or(-1, i32::from), *modifiers),
             Action::Button {
                 button,
                 down,

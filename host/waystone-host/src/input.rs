@@ -40,6 +40,14 @@ pub enum Action {
         held: Option<u8>,
         modifiers: u8,
     },
+    MoveRel {
+        dx: i32,
+        dy: i32,
+        x: f64,
+        y: f64,
+        held: Option<u8>,
+        modifiers: u8,
+    },
     Button {
         button: u8,
         down: bool,
@@ -101,6 +109,22 @@ impl InputState {
             InputEvent::MouseMove { x, y } => {
                 self.cursor = self.display.point(x, y);
                 vec![Action::Move {
+                    x: self.cursor.0,
+                    y: self.cursor.1,
+                    held: self.buttons.iter().next().copied(),
+                    modifiers: self.held_modifiers(),
+                }]
+            }
+            InputEvent::MouseMoveRel { dx, dy } => {
+                let min_x = self.display.origin.0;
+                let max_x = self.display.origin.0 + self.display.size.0;
+                let min_y = self.display.origin.1;
+                let max_y = self.display.origin.1 + self.display.size.1;
+                self.cursor.0 = (self.cursor.0 + f64::from(dx)).clamp(min_x, max_x);
+                self.cursor.1 = (self.cursor.1 + f64::from(dy)).clamp(min_y, max_y);
+                vec![Action::MoveRel {
+                    dx: i32::from(dx),
+                    dy: i32::from(dy),
                     x: self.cursor.0,
                     y: self.cursor.1,
                     held: self.buttons.iter().next().copied(),
@@ -312,6 +336,9 @@ fn run(display: Display, commands: mpsc::Receiver<Command>) {
         let (event, next_pending) = match command {
             Command::Frame(frame) => match InputEvent::decode(&frame) {
                 Ok(InputEvent::MouseMove { x, y }) => coalesce_mouse_moves((x, y), &commands),
+                Ok(InputEvent::MouseMoveRel { dx, dy }) => {
+                    coalesce_relative_moves((dx, dy), &commands)
+                }
                 Ok(event) => (event, None),
                 Err(error) => {
                     warn!("dropping input frame: {error}");
@@ -375,6 +402,41 @@ fn coalesce_mouse_moves(
                     },
                     None,
                 );
+            }
+        }
+    }
+}
+
+/// Collapses back-to-back queued `MouseMoveRel` frames by summing their deltas
+/// while preserving ordering against buttons, keys, absolute moves, and control
+/// commands.
+fn coalesce_relative_moves(
+    initial: (i16, i16),
+    commands: &mpsc::Receiver<Command>,
+) -> (InputEvent, Option<Command>) {
+    let mut sum_x = i32::from(initial.0);
+    let mut sum_y = i32::from(initial.1);
+    let finalize = |x: i32, y: i32| InputEvent::MouseMoveRel {
+        dx: x.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
+        dy: y.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
+    };
+    loop {
+        match commands.try_recv() {
+            Ok(Command::Frame(frame)) => match InputEvent::decode(&frame) {
+                Ok(InputEvent::MouseMoveRel { dx, dy }) => {
+                    sum_x = sum_x.saturating_add(i32::from(dx));
+                    sum_y = sum_y.saturating_add(i32::from(dy));
+                }
+                Ok(_) => {
+                    return (finalize(sum_x, sum_y), Some(Command::Frame(frame)));
+                }
+                Err(error) => warn!("dropping input frame: {error}"),
+            },
+            Ok(other) => {
+                return (finalize(sum_x, sum_y), Some(other));
+            }
+            Err(_) => {
+                return (finalize(sum_x, sum_y), None);
             }
         }
     }
@@ -573,5 +635,50 @@ mod tests {
             }
             _ => panic!("expected trailing mouse move to remain queued"),
         }
+    }
+
+    #[test]
+    fn relative_mouse_moves_sum_deltas_and_preserve_button_order() {
+        let (tx, rx) = mpsc::channel();
+        tx.send(Command::Frame(
+            InputEvent::MouseMoveRel { dx: 12, dy: -8 }.to_bytes(),
+        ))
+        .unwrap();
+        tx.send(Command::Frame(
+            InputEvent::MouseMoveRel { dx: -5, dy: 20 }.to_bytes(),
+        ))
+        .unwrap();
+        let press = click(MouseButton::Left, true).to_bytes();
+        tx.send(Command::Frame(press.clone())).unwrap();
+
+        let (merged, pending) = coalesce_relative_moves((3, 4), &rx);
+        assert_eq!(merged, InputEvent::MouseMoveRel { dx: 10, dy: 16 });
+        match pending {
+            Some(Command::Frame(bytes)) => assert_eq!(bytes, press),
+            _ => panic!("expected button press to be preserved in order"),
+        }
+    }
+
+    #[test]
+    fn relative_move_updates_and_clamps_cursor_within_display() {
+        let mut state = InputState::new(display());
+        let actions = state.handle(
+            InputEvent::MouseMoveRel {
+                dx: 2000,
+                dy: -2000,
+            },
+            Instant::now(),
+        );
+        assert!(matches!(
+            actions[0],
+            Action::MoveRel {
+                dx: 2000,
+                dy: -2000,
+                x,
+                y,
+                held: None,
+                modifiers: 0,
+            } if x == 1000.0 && y == 0.0
+        ));
     }
 }
