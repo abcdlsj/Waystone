@@ -351,11 +351,6 @@ fun PathCapsule(
         path.rttMs != null -> "$kind · ${path.rttMs} ms"
         else -> kind
     }
-    val dotColor = when {
-        stalled -> WaystoneTheme.Coral
-        path.relayed -> WaystoneTheme.Amber
-        else -> WaystoneTheme.Emerald
-    }
     val shape = RoundedCornerShape(4.dp)
     Row(
         modifier = Modifier
@@ -366,12 +361,6 @@ fun PathCapsule(
         horizontalArrangement = Arrangement.spacedBy(5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            modifier = Modifier
-                .size(5.dp)
-                .clip(CircleShape)
-                .background(dotColor),
-        )
         Text(
             text = label,
             fontSize = 10.5.sp,

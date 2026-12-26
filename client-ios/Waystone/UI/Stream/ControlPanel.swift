@@ -330,17 +330,13 @@ struct ControlPanel: View {
     }
 }
 
-/// "P2P 直连 · 12 ms" in emerald, "TURN 中继 · 40 ms" in amber (design doc 3.3).
+/// "P2P 直连 · 12 ms" / "TURN 中继 · 40 ms" (design doc 3.3), text only.
 struct PathCapsule: View {
     var stage: StreamSession.Stage
     var path: StreamSession.Path
 
     var body: some View {
         HStack(spacing: 5) {
-            Circle()
-                .fill(color)
-                .frame(width: 5.5, height: 5.5)
-                .shadow(color: color.opacity(0.55), radius: 2.5)
             Text(label)
                 .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                 .monospacedDigit()
@@ -368,10 +364,5 @@ struct PathCapsule: View {
         let kind = path.relayed ? "TURN 中继" : (path.lan ? "局域网直连" : "P2P 直连")
         guard let rtt = path.rttMs else { return kind }
         return "\(kind) · \(rtt) ms"
-    }
-
-    private var color: Color {
-        if isStalled { return WaystoneTheme.coral }
-        return path.relayed ? WaystoneTheme.amber : WaystoneTheme.emerald
     }
 }

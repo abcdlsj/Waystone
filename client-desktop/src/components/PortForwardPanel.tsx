@@ -235,7 +235,6 @@ export const PortForwardPanel: React.FC<Props> = ({
                 className={`pf-row ${isRunning ? "is-running" : ""}`}
               >
                 <div className="pf-cell-service">
-                  <span className={`led ${isRunning ? "online" : "idle"}`} />
                   <span className="pf-row-label">{rule.label}</span>
                   {isRunning && (
                     <span className="pf-conn-count mono">

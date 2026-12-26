@@ -412,11 +412,6 @@ export default function App() {
               poolOnline ? "is-online" : poolConnecting ? "is-busy" : ""
             }`}
           >
-            <span
-              className={`led ${
-                poolOnline ? "online" : poolConnecting ? "busy" : "idle"
-              }`}
-            />
             {poolOnline
               ? "ONLINE"
               : poolConnecting
@@ -560,7 +555,6 @@ export default function App() {
               <header className="machine-band">
                 <div className="machine-ident">
                   <div className="machine-eyebrow mono">
-                    <span className="led online" />
                     <span>HEADLESS TUNNEL · 0 GPU</span>
                     <span className="sep">/</span>
                     <span>
@@ -627,15 +621,6 @@ export default function App() {
               <header className="machine-band">
                 <div className="machine-ident">
                   <div className="machine-eyebrow mono">
-                    <span
-                      className={`led ${
-                        !selectedPeer.online
-                          ? "idle"
-                          : selectedPeer.busy
-                            ? "busy"
-                            : "online"
-                      }`}
-                    />
                     <span>
                       {selectedPeer.online
                         ? selectedPeer.busy

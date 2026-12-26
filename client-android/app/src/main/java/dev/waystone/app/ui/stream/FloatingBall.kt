@@ -1,10 +1,6 @@
 package dev.waystone.app.ui.stream
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -43,22 +39,16 @@ import dev.waystone.app.ui.shared.WaystoneTheme
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
-enum class BallHealth(val color: Color) {
-    GOOD(WaystoneTheme.Emerald),
-    DEGRADED(WaystoneTheme.Amber),
-    STALLED(WaystoneTheme.Coral),
-}
-
 /**
  * The only persistent control on a stream (design doc 5.3).
  *
  * A 36 dp ball docked to a side edge. Can be dragged along and across the
  * screen and snaps to the nearest side; after 3 s untouched it tucks half
- * behind the edge at 30 % opacity.
+ * behind the edge at 30 % opacity. Connection health is not shown here: the
+ * telemetry pill and stall banner carry it.
  */
 @Composable
 fun FloatingBall(
-    health: BallHealth,
     preferences: StreamPreferences,
     haptics: Haptics,
     onTap: () -> Unit,
@@ -77,17 +67,6 @@ fun FloatingBall(
         delay(3000)
         if (!dragging) tucked = true
     }
-
-    val pulseTransition = rememberInfiniteTransition(label = "ball-pulse")
-    val pulseAlpha by pulseTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = 0.30f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 750),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "pulse",
-    )
 
     val ballAlpha by animateFloatAsState(
         targetValue = if (tucked && !dragging) 0.30f else 0.94f,
@@ -190,17 +169,6 @@ fun FloatingBall(
                     modifier = Modifier.size(16.dp),
                 )
             }
-
-            // Health dot at top-right
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .size(8.dp)
-                    .alpha(if (health == BallHealth.GOOD) 1f else pulseAlpha)
-                    .clip(CircleShape)
-                    .background(health.color, CircleShape)
-                    .border(1.5.dp, Color.Black, CircleShape),
-            )
         }
     }
 }

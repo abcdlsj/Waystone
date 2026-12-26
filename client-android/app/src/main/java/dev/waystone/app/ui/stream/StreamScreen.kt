@@ -76,12 +76,6 @@ fun StreamScreen(
         }
     }
 
-    val health = when (stage) {
-        is StreamSession.Stage.Stalled -> BallHealth.STALLED
-        StreamSession.Stage.Connecting -> BallHealth.DEGRADED
-        else -> if (path.relayed) BallHealth.DEGRADED else BallHealth.GOOD
-    }
-
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -123,7 +117,6 @@ fun StreamScreen(
         }
 
         FloatingBall(
-            health = health,
             preferences = preferences,
             haptics = haptics,
             onTap = { panelOpen = !panelOpen },
@@ -236,12 +229,6 @@ private fun StallBanner(modifier: Modifier = Modifier) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            modifier = Modifier
-                .size(5.dp)
-                .clip(CircleShape)
-                .background(WaystoneTheme.Coral),
-        )
         Text(
             text = "网络波动，正在恢复画面…",
             fontSize = 12.sp,

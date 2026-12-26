@@ -74,7 +74,7 @@ private struct StreamContent: View {
                 }
             }
 
-            FloatingBall(health: health) {
+            FloatingBall {
                 withAnimation(.easeOut(duration: 0.14)) { panelOpen.toggle() }
             }
             .ignoresSafeArea()
@@ -100,13 +100,6 @@ private struct StreamContent: View {
         .defersSystemGestures(on: .all)
     }
 
-    private var health: FloatingBall.Health {
-        switch session.stage {
-        case .stalled: return .stalled
-        case .connecting: return .degraded
-        default: return session.path.relayed ? .degraded : .good
-        }
-    }
 }
 
 /// Moonlight-style unobtrusive corner telemetry pill (`pointer-events: none`).
@@ -118,9 +111,6 @@ struct TelemetryOverlay: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Circle()
-                .fill(dotColor)
-                .frame(width: 5, height: 5)
             Text(summaryText)
                 .font(.system(size: 10.5, weight: .medium, design: .monospaced))
                 .monospacedDigit()
@@ -134,11 +124,6 @@ struct TelemetryOverlay: View {
                 .fill(Color.black.opacity(0.58))
                 .overlay(Capsule().strokeBorder(Color.white.opacity(0.15), lineWidth: 0.75))
         )
-    }
-
-    private var dotColor: Color {
-        if case .stalled = stage { return WaystoneTheme.coral }
-        return path.relayed ? WaystoneTheme.amber : WaystoneTheme.emerald
     }
 
     private var summaryText: String {
@@ -212,9 +197,6 @@ private struct DirectTouchReticle: View {
 private struct StallBanner: View {
     var body: some View {
         HStack(spacing: 8) {
-            Circle()
-                .fill(WaystoneTheme.coral)
-                .frame(width: 5, height: 5)
             Text("网络波动，正在恢复画面…")
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(WaystoneTheme.textPrimary)

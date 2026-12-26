@@ -148,28 +148,6 @@ code {
   color: var(--text-tertiary);
 }
 
-/* Status LED */
-.led {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  display: inline-block;
-  flex-shrink: 0;
-}
-
-.led.online {
-  background: var(--emerald);
-  box-shadow: 0 0 6px rgba(34, 197, 94, 0.55);
-}
-
-.led.busy {
-  background: var(--amber);
-}
-
-.led.idle {
-  background: var(--text-tertiary);
-}
-
 /* Shell Layout */
 .shell {
   display: grid;

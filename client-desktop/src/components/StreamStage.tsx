@@ -483,9 +483,6 @@ export const StreamStage: React.FC<Props> = ({
       {showStats && (
         <div className="stream-telemetry mono">
           <div className="telemetry-row">
-            <span
-              className={`status-dot ${session.status === "connected" ? "online" : "busy"}`}
-            />
             <span className={session.relayed ? "telemetry-warn" : "telemetry-ok"}>
               {pathLabel}
               {session.rtt_ms !== null ? ` ${session.rtt_ms}ms` : ""}
@@ -525,9 +522,6 @@ export const StreamStage: React.FC<Props> = ({
             onClick={() => setHudExpanded((v) => !v)}
             title="Toggle stream controls (Ctrl+Alt+Shift+H)"
           >
-            <span
-              className={`status-dot ${session.status === "connected" ? "online" : "busy"}`}
-            />
             <span className="hud-handle-peer">{session.peer_name}</span>
             <span
               className={`hud-handle-metric mono ${session.relayed ? "is-relay" : "is-direct"}`}
