@@ -58,7 +58,6 @@ fun StreamScreen(
     haptics: Haptics,
 ) {
     val stage by session.stage.collectAsState()
-    val path by session.path.collectAsState()
     val progress by session.progress.collectAsState()
 
     val input = session.input
