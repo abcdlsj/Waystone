@@ -33,6 +33,8 @@ pub struct DesktopConfig {
     pub name: String,
     #[serde(default)]
     pub forwards: std::collections::HashMap<String, Vec<SavedForwardRule>>,
+    #[serde(default)]
+    pub updated_at_ms: i64,
 }
 
 impl DesktopConfig {

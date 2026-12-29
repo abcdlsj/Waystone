@@ -15,6 +15,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+id-client = { path = "../../crates/id-client" }
 waystone-proto = { path = "../../crates/waystone-proto" }
 waystone-rtc = { path = "../../crates/waystone-rtc" }
 anyhow = "1"

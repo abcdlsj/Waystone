@@ -98,22 +98,36 @@ pub struct ControllerHandle {
     pub snapshot: Arc<Mutex<AppSnapshot>>,
     pub active_engine: Arc<Mutex<Option<Engine>>>,
     pub dir: PathBuf,
+    pub account: Option<Arc<crate::account::WaystoneAccountService>>,
 }
 
 impl ControllerHandle {
-    pub fn start(app: AppHandle) -> Self {
+    pub fn start(
+        app: AppHandle,
+        account: Option<Arc<crate::account::WaystoneAccountService>>,
+    ) -> Self {
         let dir = state_dir();
         let cfg = DesktopConfig::load(&dir.join("config.json")).ok();
-        let device_id = DeviceKey::load_or_create(&dir.join("device.key"))
-            .ok()
-            .map(|k| k.device_id().to_string());
+        let device_key = DeviceKey::load_or_create(&dir.join("device.key")).ok();
+        let device_id = device_key.as_ref().map(|k| k.device_id().to_string());
+        let local_name = cfg
+            .as_ref()
+            .map(|c| c.name.clone())
+            .unwrap_or_else(default_device_name);
+        if let (Some(acct), Some(key)) = (account.as_ref(), device_key.as_ref()) {
+            acct.record_trusted_devices(&[crate::account::TrustedDeviceRecord {
+                id: key.device_id().to_string(),
+                name: local_name.clone(),
+                platform: current_platform().label().to_string(),
+                role: "controller".to_string(),
+                public_key: hex::encode(key.public_key()),
+                updated_at_ms: crate::account::now_unix_ms(),
+            }]);
+        }
         let initial = AppSnapshot {
             paired: cfg.is_some(),
             device_id,
-            device_name: cfg
-                .as_ref()
-                .map(|c| c.name.clone())
-                .unwrap_or_else(default_device_name),
+            device_name: local_name,
             platform: current_platform().label().to_string(),
             endpoint: cfg.as_ref().map(|c| c.endpoint.clone()),
             pool_status: if cfg.is_some() {
@@ -135,9 +149,10 @@ impl ControllerHandle {
             snapshot: snapshot.clone(),
             active_engine: active_engine.clone(),
             dir: dir.clone(),
+            account: account.clone(),
         };
 
-        tauri::async_runtime::spawn(pool_loop(app, dir, rx, snapshot, active_engine));
+        tauri::async_runtime::spawn(pool_loop(app, dir, rx, snapshot, active_engine, account));
         handle
     }
 
@@ -181,8 +196,20 @@ impl ControllerHandle {
             fingerprint: uri.fingerprint,
             name: display_name.clone(),
             forwards: existing_forwards.clone(),
+            updated_at_ms: crate::account::now_unix_ms(),
         };
         config.save(&self.dir.join("config.json"))?;
+        if let Some(acct) = &self.account {
+            acct.record_trusted_devices(&[crate::account::TrustedDeviceRecord {
+                id: key.device_id().to_string(),
+                name: display_name.clone(),
+                platform: current_platform().label().to_string(),
+                role: "controller".to_string(),
+                public_key: hex::encode(key.public_key()),
+                updated_at_ms: crate::account::now_unix_ms(),
+            }]);
+            acct.notify_local_change();
+        }
 
         {
             let mut snap = self.snapshot.lock().unwrap_or_else(|e| e.into_inner());
@@ -206,7 +233,11 @@ impl ControllerHandle {
         let path = self.dir.join("config.json");
         let mut config = DesktopConfig::load(&path).context("not paired yet")?;
         config.forwards.insert(peer_id.to_string(), rules.clone());
+        config.updated_at_ms = crate::account::now_unix_ms();
         config.save(&path)?;
+        if let Some(acct) = &self.account {
+            acct.notify_local_change();
+        }
         let mut snap = self.snapshot.lock().unwrap_or_else(|e| e.into_inner());
         snap.saved_forwards.insert(peer_id.to_string(), rules);
         Ok(snap.clone())
@@ -218,6 +249,9 @@ impl ControllerHandle {
             .tx
             .send(ControllerCmd::Disconnect { lock_screen: false });
         let _ = self.tx.send(ControllerCmd::Reload);
+        if let Some(acct) = &self.account {
+            acct.notify_local_change();
+        }
         let mut snap = self.snapshot.lock().unwrap_or_else(|e| e.into_inner());
         snap.paired = false;
         snap.endpoint = None;
@@ -254,6 +288,7 @@ async fn pool_loop(
     mut rx: mpsc::UnboundedReceiver<ControllerCmd>,
     snapshot: Arc<Mutex<AppSnapshot>>,
     active_engine: Arc<Mutex<Option<Engine>>>,
+    account: Option<Arc<crate::account::WaystoneAccountService>>,
 ) {
     let mut backoff = Duration::from_secs(1);
 
@@ -280,12 +315,14 @@ async fn pool_loop(
             s.device_id = Some(key.device_id().to_string());
             s.device_name = config.name.clone();
             s.endpoint = Some(config.endpoint.clone());
+            s.saved_forwards = config.forwards.clone();
             s.pool_status = PoolStatus::Connecting;
         });
 
         let mut signal = match connect_and_auth(&config, &key).await {
             Ok((sig, peers, turn)) => {
                 backoff = Duration::from_secs(1);
+                record_peers(&account, &peers);
                 update_snapshot(&app, &snapshot, |s| {
                     s.pool_status = PoolStatus::Online;
                     s.peers = peers;
@@ -398,6 +435,7 @@ async fn pool_loop(
                 },
                 msg = signal.0.next() => match msg {
                     Ok(Some(ServerMessage::PeerUpdate { peers })) => {
+                        record_peers(&account, &peers);
                         update_snapshot(&app, &snapshot, |s| s.peers = peers);
                     }
                     Ok(Some(ServerMessage::SessionAccepted {
@@ -421,6 +459,15 @@ async fn pool_loop(
                             audio && req.audio,
                         ).await {
                             Ok((engine, tunnel, events)) => {
+                                if !(headless || req.headless) {
+                                    if let Some(bps) = account
+                                        .as_ref()
+                                        .map(|a| a.stream_prefs().max_bitrate_bps)
+                                        .filter(|&b| b > 0)
+                                    {
+                                        engine.set_video_bitrate(bps);
+                                    }
+                                }
                                 *active_engine.lock().unwrap_or_else(|e| e.into_inner()) = Some(engine.clone());
                                 engine.offer();
                                 let peer_id = peer.id.to_string();
@@ -620,6 +667,28 @@ async fn pool_loop(
             }
         }
     }
+}
+
+fn record_peers(
+    account: &Option<Arc<crate::account::WaystoneAccountService>>,
+    peers: &[PeerState],
+) {
+    let Some(acct) = account else {
+        return;
+    };
+    let now = crate::account::now_unix_ms();
+    let records: Vec<crate::account::TrustedDeviceRecord> = peers
+        .iter()
+        .map(|p| crate::account::TrustedDeviceRecord {
+            id: p.device.id.to_string(),
+            name: p.device.name.clone(),
+            platform: p.device.platform.label().to_string(),
+            role: format!("{:?}", p.device.role).to_ascii_lowercase(),
+            public_key: p.device.public_key.clone(),
+            updated_at_ms: now,
+        })
+        .collect();
+    acct.record_trusted_devices(&records);
 }
 
 async fn teardown_session(

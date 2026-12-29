@@ -1,5 +1,6 @@
 //! Tauri v2 command layer for Waystone Desktop (macOS & Windows).
 
+mod account;
 mod config;
 mod controller;
 mod keymap;
@@ -227,6 +228,194 @@ fn release_all_input(state: State<'_, ControllerHandle>) {
     push_input(&state, true, InputEvent::ReleaseAll);
 }
 
+#[tauri::command]
+fn set_video_bitrate(state: State<'_, ControllerHandle>, bitrate_bps: u32) {
+    if bitrate_bps > 0 {
+        if let Some(engine) = state
+            .active_engine
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
+            engine.set_video_bitrate(bitrate_bps);
+        }
+    }
+}
+
+#[tauri::command]
+fn get_stream_prefs(
+    account: State<'_, std::sync::Arc<crate::account::WaystoneAccountService>>,
+) -> crate::account::StreamPreferences {
+    account.stream_prefs()
+}
+
+#[tauri::command]
+fn save_stream_prefs(
+    account: State<'_, std::sync::Arc<crate::account::WaystoneAccountService>>,
+    prefs: crate::account::StreamPreferences,
+) -> Result<crate::account::StreamPreferences, String> {
+    account.save_stream_prefs(prefs).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn account_status(
+    account: State<'_, std::sync::Arc<crate::account::WaystoneAccountService>>,
+) -> id_client::AccountStatus {
+    account.status()
+}
+
+#[tauri::command]
+async fn account_connect(
+    account: State<'_, std::sync::Arc<crate::account::WaystoneAccountService>>,
+    server_url: String,
+) -> Result<id_client::AccountStatus, String> {
+    let svc = account.inner().clone();
+    tokio::task::spawn_blocking(move || svc.connect_server(&server_url))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn account_disconnect(
+    account: State<'_, std::sync::Arc<crate::account::WaystoneAccountService>>,
+) -> Result<id_client::AccountStatus, String> {
+    let svc = account.inner().clone();
+    tokio::task::spawn_blocking(move || svc.disconnect_server())
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn account_deep_link(
+    account: State<'_, std::sync::Arc<crate::account::WaystoneAccountService>>,
+    raw_url: String,
+) -> Result<id_client::AccountStatus, String> {
+    let svc = account.inner().clone();
+    tokio::task::spawn_blocking(move || svc.handle_deep_link(&raw_url))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn account_browser_sign_in(
+    account: State<'_, std::sync::Arc<crate::account::WaystoneAccountService>>,
+) -> Result<String, String> {
+    let svc = account.inner().clone();
+    tokio::task::spawn_blocking(move || svc.start_browser_sign_in())
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn account_device_start(
+    account: State<'_, std::sync::Arc<crate::account::WaystoneAccountService>>,
+) -> Result<id_client::PendingDeviceFlow, String> {
+    let svc = account.inner().clone();
+    tokio::task::spawn_blocking(move || svc.start_device_sign_in())
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn account_device_cancel(
+    account: State<'_, std::sync::Arc<crate::account::WaystoneAccountService>>,
+) -> Result<id_client::AccountStatus, String> {
+    account.cancel_device_sign_in().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn account_recovery_login(
+    account: State<'_, std::sync::Arc<crate::account::WaystoneAccountService>>,
+    handle: String,
+    recovery_key: String,
+) -> Result<id_client::AccountStatus, String> {
+    let svc = account.inner().clone();
+    tokio::task::spawn_blocking(move || svc.login_with_recovery_key(&handle, &recovery_key))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn account_unlock(
+    account: State<'_, std::sync::Arc<crate::account::WaystoneAccountService>>,
+    recovery_key: String,
+) -> Result<id_client::AccountStatus, String> {
+    let svc = account.inner().clone();
+    tokio::task::spawn_blocking(move || svc.unlock_vault_with_recovery_key(&recovery_key))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn account_refresh(
+    account: State<'_, std::sync::Arc<crate::account::WaystoneAccountService>>,
+) -> Result<id_client::AccountStatus, String> {
+    let svc = account.inner().clone();
+    tokio::task::spawn_blocking(move || svc.refresh_status())
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn account_sync(
+    account: State<'_, std::sync::Arc<crate::account::WaystoneAccountService>>,
+) -> Result<id_client::AccountStatus, String> {
+    let svc = account.inner().clone();
+    tokio::task::spawn_blocking(move || svc.sync_now())
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn account_sign_out(
+    account: State<'_, std::sync::Arc<crate::account::WaystoneAccountService>>,
+) -> Result<id_client::AccountStatus, String> {
+    let svc = account.inner().clone();
+    tokio::task::spawn_blocking(move || svc.sign_out())
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn account_set_paused(
+    account: State<'_, std::sync::Arc<crate::account::WaystoneAccountService>>,
+    paused: bool,
+) -> Result<id_client::AccountStatus, String> {
+    account.set_sync_paused(paused).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn account_set_include_secrets(
+    account: State<'_, std::sync::Arc<crate::account::WaystoneAccountService>>,
+    include: bool,
+) -> Result<id_client::AccountStatus, String> {
+    account
+        .set_include_secrets(include)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn account_revoke_session(
+    account: State<'_, std::sync::Arc<crate::account::WaystoneAccountService>>,
+    session_id: String,
+) -> Result<id_client::AccountStatus, String> {
+    let svc = account.inner().clone();
+    tokio::task::spawn_blocking(move || svc.revoke_session(&session_id))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let _ = tracing_subscriber::fmt()
@@ -238,7 +427,42 @@ pub fn run() {
 
     tauri::Builder::default()
         .setup(|app| {
-            let handle = ControllerHandle::start(app.handle().clone());
+            let app_handle = app.handle().clone();
+            let account = crate::account::WaystoneAccountService::start(crate::config::state_dir())
+                .map_err(|e| std::io::Error::other(e.to_string()))?;
+
+            let status_app = app_handle.clone();
+            account.add_status_listener(move |status| {
+                let _ = tauri::Emitter::emit(&status_app, "waystone:account-status", status);
+            });
+
+            let handle = ControllerHandle::start(app_handle.clone(), Some(account.clone()));
+
+            let tx = handle.tx.clone();
+            let prefs_app = app_handle.clone();
+            let prefs_account = account.clone();
+            account.set_on_remote_applied(std::sync::Arc::new(
+                move |cfg_changed, prefs_changed| {
+                    if cfg_changed {
+                        let _ = tx.send(ControllerCmd::Reload);
+                    }
+                    if prefs_changed {
+                        let _ = tauri::Emitter::emit(
+                            &prefs_app,
+                            "waystone:stream-prefs",
+                            prefs_account.stream_prefs(),
+                        );
+                    }
+                },
+            ));
+
+            for arg in std::env::args().skip(1) {
+                if arg.starts_with("waystone://account/connect") {
+                    let _ = account.handle_deep_link(&arg);
+                }
+            }
+
+            app.manage(account);
             app.manage(handle);
             Ok(())
         })
@@ -263,7 +487,42 @@ pub fn run() {
             send_key,
             send_text,
             release_all_input,
+            set_video_bitrate,
+            get_stream_prefs,
+            save_stream_prefs,
+            account_status,
+            account_connect,
+            account_disconnect,
+            account_deep_link,
+            account_browser_sign_in,
+            account_device_start,
+            account_device_cancel,
+            account_recovery_login,
+            account_unlock,
+            account_refresh,
+            account_sync,
+            account_sign_out,
+            account_set_paused,
+            account_set_include_secrets,
+            account_revoke_session,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Waystone desktop");
+        .build(tauri::generate_context!())
+        .expect("error while building Waystone desktop")
+        .run(|app, event| {
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            if let tauri::RunEvent::Opened { urls } = event {
+                use tauri::Manager;
+                if let Some(account) =
+                    app.try_state::<std::sync::Arc<crate::account::WaystoneAccountService>>()
+                {
+                    for url in urls {
+                        if url.as_str().starts_with("waystone://account/connect") {
+                            let _ = account.handle_deep_link(url.as_str());
+                        }
+                    }
+                }
+            }
+            #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+            let _ = (app, event);
+        });
 }

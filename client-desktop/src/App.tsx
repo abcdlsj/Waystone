@@ -11,13 +11,18 @@ import {
   Play,
   RefreshCw,
   Terminal,
+  User,
 } from "lucide-react";
+import { AccountModal } from "./components/AccountModal";
 import { PortForwardPanel } from "./components/PortForwardPanel";
 import { StreamStage } from "./components/StreamStage";
 import type {
+  AccountStatus,
   AppSnapshot,
   PeerState,
+  PendingDeviceFlow,
   SavedForwardRule,
+  StreamPreferences,
   StreamPreset,
 } from "./types";
 
@@ -142,6 +147,45 @@ const IS_MACOS =
   typeof navigator !== "undefined" &&
   /mac/i.test(navigator.platform || navigator.userAgent);
 
+const DEFAULT_ACCOUNT_STATUS: AccountStatus = {
+  configured: false,
+  serverUrl: "",
+  appId: "waystone",
+  namespace: "waystone/default",
+  signedIn: false,
+  vaultUnlocked: false,
+  vaultInitialized: false,
+  syncPaused: false,
+  includeSecrets: false,
+  syncing: false,
+  pendingSync: false,
+  revision: 0,
+  secondaryRevisions: {},
+  lastSyncAt: "",
+  lastError: "",
+  deviceId: "",
+  deviceName: "",
+  user: null,
+  pendingDevice: null,
+  sessions: [],
+};
+
+const VALID_FPS = [30, 45, 60, 90, 120] as const;
+
+function prefsToPreset(p: StreamPreferences): StreamPreset {
+  const fps = (VALID_FPS as readonly number[]).includes(p.fps)
+    ? (p.fps as StreamPreset["fps"])
+    : 60;
+  return {
+    codec: p.codec === "h265" ? "h265" : "h264",
+    width: p.width || 1920,
+    height: p.height || 1080,
+    fps,
+    audio: p.audio,
+    maxBitrateBps: p.maxBitrateBps || 8_000_000,
+  };
+}
+
 export default function App() {
   const [snapshot, setSnapshot] = useState<AppSnapshot | null>(
     IS_TAURI ? null : MOCK_SNAPSHOT,
@@ -159,7 +203,12 @@ export default function App() {
     height: 1080,
     fps: 60,
     audio: true,
+    maxBitrateBps: 8_000_000,
   });
+  const [accountStatus, setAccountStatus] = useState<AccountStatus>(
+    DEFAULT_ACCOUNT_STATUS,
+  );
+  const [accountOpen, setAccountOpen] = useState(false);
 
   const frameHandlerRef = useRef<((pkt: ArrayBuffer) => void) | null>(null);
   const registerFrameHandler = useCallback(
@@ -174,14 +223,57 @@ export default function App() {
     invoke<AppSnapshot>("get_snapshot")
       .then((snap) => setSnapshot(snap))
       .catch(() => {});
+    invoke<AccountStatus>("account_status")
+      .then((st) => setAccountStatus(st))
+      .catch(() => {});
+    invoke<StreamPreferences>("get_stream_prefs")
+      .then((p) => setPreset(prefsToPreset(p)))
+      .catch(() => {});
 
-    const unlistenPromise = listen<AppSnapshot>("waystone:snapshot", (e) => {
+    const unlistenSnap = listen<AppSnapshot>("waystone:snapshot", (e) => {
       setSnapshot(e.payload);
     });
+    const unlistenAccount = listen<AccountStatus>(
+      "waystone:account-status",
+      (e) => {
+        setAccountStatus(e.payload);
+      },
+    );
+    const unlistenPrefs = listen<StreamPreferences>(
+      "waystone:stream-prefs",
+      (e) => {
+        setPreset(prefsToPreset(e.payload));
+      },
+    );
     return () => {
-      unlistenPromise.then((u) => u());
+      unlistenSnap.then((u) => u());
+      unlistenAccount.then((u) => u());
+      unlistenPrefs.then((u) => u());
     };
   }, []);
+
+  const updatePreset = useCallback(
+    (updater: (prev: StreamPreset) => StreamPreset) => {
+      setPreset((prev) => {
+        const next = updater(prev);
+        if (IS_TAURI) {
+          invoke<StreamPreferences>("save_stream_prefs", {
+            prefs: {
+              codec: next.codec,
+              width: next.width,
+              height: next.height,
+              fps: next.fps,
+              audio: next.audio,
+              maxBitrateBps: next.maxBitrateBps,
+              updatedAtMs: 0,
+            },
+          }).catch(() => {});
+        }
+        return next;
+      });
+    },
+    [],
+  );
 
   const hosts = useMemo<PeerState[]>(() => {
     if (!snapshot) return [];
@@ -477,23 +569,56 @@ export default function App() {
         </div>
 
         <div className="sidebar-footer">
-          <div className="local-identity">
-            <div className="local-name">{snapshot.device_name}</div>
-            <div className="local-sub mono">
-              {snapshot.platform}
-              {snapshot.device_id ? ` · ${snapshot.device_id.slice(0, 8)}` : ""}
+          <div className="sidebar-footer-row">
+            <div className="local-identity">
+              <div className="local-name">{snapshot.device_name}</div>
+              <div className="local-sub mono">
+                {snapshot.platform}
+                {snapshot.device_id
+                  ? ` · ${snapshot.device_id.slice(0, 8)}`
+                  : ""}
+              </div>
             </div>
+            {snapshot.paired && (
+              <button
+                type="button"
+                className="icon-btn"
+                title="Unpair this desktop"
+                onClick={handleUnpair}
+              >
+                <LogOut size={12} />
+              </button>
+            )}
           </div>
-          {snapshot.paired && (
-            <button
-              type="button"
-              className="icon-btn"
-              title="Unpair this desktop"
-              onClick={handleUnpair}
-            >
-              <LogOut size={12} />
-            </button>
-          )}
+          <button
+            type="button"
+            className="account-trigger mono"
+            onClick={() => setAccountOpen(true)}
+          >
+            <User size={11} />
+            <span className="account-trigger-label">
+              {!accountStatus.configured
+                ? "Connect server..."
+                : accountStatus.signedIn
+                  ? accountStatus.user?.handle
+                    ? `@${accountStatus.user.handle}`
+                    : accountStatus.user?.displayName || "Account"
+                  : "Account"}
+            </span>
+            {accountStatus.configured && (
+              <span className="account-trigger-state">
+                {!accountStatus.signedIn
+                  ? "SIGNED OUT"
+                  : !accountStatus.vaultUnlocked
+                    ? "LOCKED"
+                    : accountStatus.syncPaused
+                      ? "PAUSED"
+                      : accountStatus.lastError
+                        ? "ERROR"
+                        : `REV ${accountStatus.revision}`}
+              </span>
+            )}
+          </button>
         </div>
       </aside>
 
@@ -679,7 +804,7 @@ export default function App() {
                         key={c}
                         type="button"
                         className={preset.codec === c ? "is-active" : ""}
-                        onClick={() => setPreset((p) => ({ ...p, codec: c }))}
+                        onClick={() => updatePreset((p) => ({ ...p, codec: c }))}
                       >
                         {c.toUpperCase()}
                       </button>
@@ -700,7 +825,7 @@ export default function App() {
                         type="button"
                         className={preset.width === r.w ? "is-active" : ""}
                         onClick={() =>
-                          setPreset((p) => ({
+                          updatePreset((p) => ({
                             ...p,
                             width: r.w,
                             height: r.h,
@@ -721,9 +846,37 @@ export default function App() {
                         key={f}
                         type="button"
                         className={preset.fps === f ? "is-active" : ""}
-                        onClick={() => setPreset((p) => ({ ...p, fps: f }))}
+                        onClick={() => updatePreset((p) => ({ ...p, fps: f }))}
                       >
                         {f}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="spec-cell">
+                  <span className="spec-kicker mono">BITRATE</span>
+                  <div className="segmented mono">
+                    {[
+                      { label: "4M", bps: 4_000_000 },
+                      { label: "8M", bps: 8_000_000 },
+                      { label: "12M", bps: 12_000_000 },
+                      { label: "20M", bps: 20_000_000 },
+                    ].map((b) => (
+                      <button
+                        key={b.label}
+                        type="button"
+                        className={
+                          preset.maxBitrateBps === b.bps ? "is-active" : ""
+                        }
+                        onClick={() =>
+                          updatePreset((p) => ({
+                            ...p,
+                            maxBitrateBps: b.bps,
+                          }))
+                        }
+                      >
+                        {b.label}
                       </button>
                     ))}
                   </div>
@@ -737,7 +890,7 @@ export default function App() {
                     aria-checked={preset.audio}
                     className={`hw-switch mono ${preset.audio ? "is-on" : ""}`}
                     onClick={() =>
-                      setPreset((p) => ({ ...p, audio: !p.audio }))
+                      updatePreset((p) => ({ ...p, audio: !p.audio }))
                     }
                   >
                     <span className="hw-switch-track">
@@ -788,6 +941,83 @@ export default function App() {
           </div>
         </footer>
       </main>
+
+      <AccountModal
+        open={accountOpen}
+        isTauri={IS_TAURI}
+        status={accountStatus}
+        onClose={() => setAccountOpen(false)}
+        onConnectServer={async (serverUrl) => {
+          const st = await invoke<AccountStatus>("account_connect", {
+            serverUrl,
+          });
+          setAccountStatus(st);
+        }}
+        onDisconnectServer={async () => {
+          const st = await invoke<AccountStatus>("account_disconnect");
+          setAccountStatus(st);
+        }}
+        onDeepLink={async (rawUrl) => {
+          const st = await invoke<AccountStatus>("account_deep_link", {
+            rawUrl,
+          });
+          setAccountStatus(st);
+        }}
+        onBrowserSignIn={async () => {
+          return invoke<string>("account_browser_sign_in");
+        }}
+        onDeviceStart={async () => {
+          return invoke<PendingDeviceFlow>("account_device_start");
+        }}
+        onDeviceCancel={async () => {
+          const st = await invoke<AccountStatus>("account_device_cancel");
+          setAccountStatus(st);
+        }}
+        onRecoveryLogin={async (handle, recoveryKey) => {
+          const st = await invoke<AccountStatus>("account_recovery_login", {
+            handle,
+            recoveryKey,
+          });
+          setAccountStatus(st);
+        }}
+        onUnlockVault={async (recoveryKey) => {
+          const st = await invoke<AccountStatus>("account_unlock", {
+            recoveryKey,
+          });
+          setAccountStatus(st);
+        }}
+        onRefresh={async () => {
+          const st = await invoke<AccountStatus>("account_refresh");
+          setAccountStatus(st);
+        }}
+        onSync={async () => {
+          const st = await invoke<AccountStatus>("account_sync");
+          setAccountStatus(st);
+        }}
+        onSignOut={async () => {
+          const st = await invoke<AccountStatus>("account_sign_out");
+          setAccountStatus(st);
+        }}
+        onSetPaused={async (paused) => {
+          const st = await invoke<AccountStatus>("account_set_paused", {
+            paused,
+          });
+          setAccountStatus(st);
+        }}
+        onSetIncludeSecrets={async (include) => {
+          const st = await invoke<AccountStatus>(
+            "account_set_include_secrets",
+            { include },
+          );
+          setAccountStatus(st);
+        }}
+        onRevokeSession={async (sessionId) => {
+          const st = await invoke<AccountStatus>("account_revoke_session", {
+            sessionId,
+          });
+          setAccountStatus(st);
+        }}
+      />
     </div>
   );
 }
